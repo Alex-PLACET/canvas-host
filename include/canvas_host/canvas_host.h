@@ -56,6 +56,7 @@ typedef struct canvas_host_worker_config
     const char* global_name; /**< Optional worker global that receives the OffscreenCanvas. */
     const char* status_text; /**< Optional text shown below the canvas. */
     const char* js_path;     /**< Optional external runtime URL; NULL uses the embedded runtime. */
+    int hidden;              /**< Non-zero to skip displaying the canvas HTML. */
 } canvas_host_worker_config;
 
 /**
@@ -84,6 +85,7 @@ typedef struct canvas_host_main_config
     const char* options_json; /**< Optional JSON object merged into the factory options. */
     const char* status_text;  /**< Optional text shown below the canvas. */
     const char* js_path;      /**< Optional external runtime URL; NULL uses the embedded runtime. */
+    int hidden;               /**< Non-zero to skip displaying the canvas HTML. */
 } canvas_host_main_config;
 
 /**
@@ -109,7 +111,8 @@ canvas_host_main_config canvas_host_main_config_default(void);
  * @brief Attach a worker-hosted OffscreenCanvas.
  *
  * Passing NULL uses the default configuration. On success, the canvas is
- * displayed in the notebook output and transferred to the kernel worker.
+ * displayed in the notebook output (unless hidden is non-zero) and transferred
+ * to the kernel worker.
  *
  * @param config Optional worker configuration.
  * @return A canvas handle, or NULL on failure.
@@ -121,8 +124,8 @@ canvas_host_canvas* canvas_host_attach_worker(const canvas_host_worker_config* c
  *
  * Passing NULL uses the default configuration. The default has no factory,
  * so a factory must be provided for the attach to succeed. On success, the
- * canvas is displayed in the notebook output and the application factory is
- * loaded.
+ * canvas is displayed in the notebook output (unless hidden is non-zero) and
+ * the application factory is loaded.
  *
  * @param config Optional main-thread configuration.
  * @return A canvas handle, or NULL on failure.

@@ -229,6 +229,20 @@ TEST_CASE("C API validates main-thread configuration", "[canvas_host]")
     REQUIRE(contains(canvas_host_last_error(), "same length"));
 }
 
+TEST_CASE("C API can attach without displaying the canvas", "[canvas_host]")
+{
+    canvas_host_worker_config worker = canvas_host_worker_config_default();
+    worker.canvas_id = "c-hidden";
+    worker.hidden = 1;
+
+    test_reset();
+    canvas_host_canvas* canvas = canvas_host_attach_worker(&worker);
+    REQUIRE(canvas != nullptr);
+    REQUIRE(std::string(test_last_html()).empty());
+    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_c-hidden"));
+    canvas_host_destroy(canvas);
+}
+
 TEST_CASE("C API rejects invalid canvas dimensions", "[canvas_host]")
 {
     canvas_host_worker_config worker = canvas_host_worker_config_default();

@@ -169,6 +169,7 @@ canvas_host::WorkerConfig make_worker_config(const canvas_host_worker_config* co
 
     copy_canvas_config(result, *config);
     result.hidpi = config->hidpi != 0;
+    result.display = config->hidden == 0;
     copy_string(result.global_name, config->global_name);
     return result;
 }
@@ -182,6 +183,7 @@ canvas_host::MainConfig make_main_config(const canvas_host_main_config* config)
     }
 
     copy_canvas_config(result, *config);
+    result.display = config->hidden == 0;
     copy_string(result.script, config->script);
     copy_string(result.factory, config->factory);
     copy_string(result.start, config->start);

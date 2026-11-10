@@ -41,6 +41,71 @@ Canvas::Canvas(Mode mode,
 {
 }
 
+Canvas::~Canvas()
+{
+    try
+    {
+        stop();
+    }
+    catch (...)
+    {
+        // Destruction must not propagate browser cleanup failures.
+    }
+}
+
+Canvas::Canvas(Canvas&& other) noexcept
+    : m_mode(other.m_mode)
+    , m_id(std::move(other.m_id))
+    , m_global_name(std::move(other.m_global_name))
+    , m_width(other.m_width)
+    , m_height(other.m_height)
+    , m_hidpi(other.m_hidpi)
+    , m_log_stream(other.m_log_stream)
+    , m_events_path(std::move(other.m_events_path))
+    , m_events_offset(other.m_events_offset)
+    , m_stopped(other.m_stopped)
+{
+    other.m_id.clear();
+    other.m_global_name.clear();
+    other.m_events_path.clear();
+    other.m_events_offset = 0;
+    other.m_stopped = true;
+}
+
+Canvas& Canvas::operator=(Canvas&& other) noexcept
+{
+    if (this == &other)
+    {
+        return *this;
+    }
+
+    try
+    {
+        stop();
+    }
+    catch (...)
+    {
+    }
+
+    m_mode = other.m_mode;
+    m_id = std::move(other.m_id);
+    m_global_name = std::move(other.m_global_name);
+    m_width = other.m_width;
+    m_height = other.m_height;
+    m_hidpi = other.m_hidpi;
+    m_log_stream = other.m_log_stream;
+    m_events_path = std::move(other.m_events_path);
+    m_events_offset = other.m_events_offset;
+    m_stopped = other.m_stopped;
+
+    other.m_id.clear();
+    other.m_global_name.clear();
+    other.m_events_path.clear();
+    other.m_events_offset = 0;
+    other.m_stopped = true;
+    return *this;
+}
+
 bool Canvas::is_worker() const { return m_mode == Mode::WorkerOffscreen; }
 
 bool Canvas::is_main() const { return m_mode == Mode::MainThreadApp; }
@@ -362,7 +427,7 @@ void Canvas::send(const nl::json& message) const
 
 void Canvas::stop()
 {
-    if (m_id.empty())
+    if (m_id.empty() || m_stopped)
     {
         return;
     }
@@ -396,6 +461,18 @@ void Canvas::stop()
 
     const std::string script = std::format(
         R"JS((function() {{
+    var canvas = globalThis[{9}];
+    if (canvas && Module.GL && Module.GL.offscreenCanvases) {{
+        if (Module.GL.offscreenCanvases[{10}] === canvas) {{
+            delete Module.GL.offscreenCanvases[{10}];
+        }}
+        if (Module.GL.offscreenCanvases['canvas'] === canvas) {{
+            delete Module.GL.offscreenCanvases['canvas'];
+        }}
+    }}
+    if (canvas && Module.canvas === canvas) {{
+        Module.canvas = null;
+    }}
     if (globalThis[{0}]) {{
         globalThis[{0}].close();
         delete globalThis[{0}];
@@ -413,6 +490,7 @@ void Canvas::stop()
     delete globalThis[{4}];
     delete globalThis[{5}];
     delete globalThis[{6}];
+    delete globalThis[{9}];
     try {{ Module.FS.unlink({7}); }} catch (e) {{}}
     try {{ Module.FS.unlink({8}); }} catch (e) {{}}
 }})()
@@ -425,11 +503,14 @@ void Canvas::stop()
         detail::js_quote(detail::info_global(m_id, "pixel_height")),
         detail::js_quote(detail::info_global(m_id, "dpr")),
         detail::js_quote(events_file),
-        detail::js_quote(error_file));
+        detail::js_quote(error_file),
+        detail::js_quote(m_global_name),
+        detail::js_quote(m_id));
 
     emscripten_run_script(script.c_str());
     m_events_path.clear();
     m_events_offset = 0;
+    m_stopped = true;
 }
 
 int Canvas::pixel_dimension(std::string_view member, std::string_view info, int fallback) const

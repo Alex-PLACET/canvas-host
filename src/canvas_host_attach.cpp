@@ -18,12 +18,23 @@ namespace
 
 void display_canvas(const CanvasConfig& config, const nl::json& data)
 {
+    const std::string html = detail::canvas_html(config.canvas_id, config.width, config.height) +
+                             detail::status_html(config.canvas_id, config.status_text) +
+                             detail::bootstrap_script(data, config.canvas_id, config.js_path);
+
     // Install the status listener before emitting HTML so the browser cannot
     // post ready/error messages before the worker is listening.
     detail::install_status_listener(config.canvas_id);
-    detail::display_html(detail::canvas_html(config.canvas_id, config.width, config.height) +
-                         detail::status_html(config.canvas_id, config.status_text) +
-                         detail::bootstrap_script(data, config.canvas_id, config.js_path));
+    if (!config.display)
+    {
+        return;
+    }
+    if (config.display_hook)
+    {
+        config.display_hook(html);
+        return;
+    }
+    detail::display_html(html);
 }
 
 } // namespace

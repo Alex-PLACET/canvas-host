@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -53,6 +54,11 @@ struct CanvasConfig
     std::string js_path; /**< Optional external runtime URL; empty uses the embedded runtime. */
     std::ostream* log_stream = &std::cerr; /**< Stream for diagnostics; not owned, must outlive
                                                the Canvas. nullptr disables logging. */
+    bool display = true; /**< Display the canvas HTML through the notebook. Set to false when
+                             the caller displays or attaches the canvas itself. */
+    std::function<void(std::string_view)> display_hook; /**< Optional display callback. When
+                                                             set, it receives the generated HTML
+                                                             instead of the notebook display. */
 };
 
 /**
@@ -108,9 +114,9 @@ std::string js_quote(std::string_view value);
  * @brief Handle to an attached canvas or main-thread application.
  *
  * Canvas objects are move-only. Attach functions return a fully initialized
- * Canvas, and moving transfers ownership of its event-queue state. Call stop()
- * before destroying a Canvas to release browser listeners and globals. Canvas
- * operations are not thread-safe.
+ * Canvas, and moving transfers ownership of its event-queue state. The
+ * destructor stops the canvas, so destroying a Canvas closes its browser
+ * channels automatically. Canvas operations are not thread-safe.
  */
 class Canvas
 {
@@ -120,10 +126,28 @@ public:
      */
     Canvas() = default;
 
+    /**
+     * @brief Stop the canvas and release its browser resources.
+     *
+     * Cleanup failure is ignored during destruction.
+     */
+    ~Canvas();
+
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
-    Canvas(Canvas&&) = default;
-    Canvas& operator=(Canvas&&) = default;
+
+    /**
+     * @brief Move a Canvas, transferring browser-channel ownership.
+     * @param other Canvas to move from. It is left stopped and empty.
+     */
+    Canvas(Canvas&& other) noexcept;
+
+    /**
+     * @brief Stop this canvas and move another Canvas into it.
+     * @param other Canvas to move from. It is left stopped and empty.
+     * @return This canvas.
+     */
+    Canvas& operator=(Canvas&& other) noexcept;
 
     /**
      * @brief Check whether the canvas is a worker OffscreenCanvas.
@@ -281,7 +305,7 @@ public:
     /**
      * @brief Stop the application and close its browser channels.
      *
-     * Safe to call on an empty Canvas.
+     * Safe to call on an empty Canvas or more than once.
      */
     void stop();
 
@@ -336,6 +360,7 @@ private:
     std::ostream* m_log_stream = &std::cerr; /**< Stream for diagnostics, or nullptr. */
     std::string m_events_path;               /**< Event queue path, set by start_events(). */
     std::size_t m_events_offset = 0;         /**< Read offset within the event queue. */
+    bool m_stopped = false;                  /**< Whether stop() already ran. */
 
     friend Canvas attach_worker(WorkerConfig config);
     friend Canvas attach_main(MainConfig config);

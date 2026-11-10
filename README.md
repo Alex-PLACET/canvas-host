@@ -139,8 +139,15 @@ while (canvas.poll_event(event)) {
 canvas.stop();
 ```
 
+The destructor calls `stop()`, so the explicit call is optional. Stopping closes the browser
+channels, removes the canvas from `Module.GL.offscreenCanvases`, and is safe to call more than once.
+
 `require_ready()` does not wait. It throws until the transfer or initialization has completed, which
 makes it safe to rerun the cell.
+
+Set `config.display = false` when the canvas is displayed by the caller, or use
+`config.display_hook` to receive the generated HTML and display it yourself. This keeps attachment
+independent from the notebook display:
 
 For a main-thread application, use `canvas_host::MainConfig` instead. The factory is loaded from
 `script`, the canvas and geometry information are passed to it, and `start` can invoke an exported

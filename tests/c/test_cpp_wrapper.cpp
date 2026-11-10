@@ -252,6 +252,61 @@ TEST_CASE("C++ wrapper writes WebGL diagnostics to the configured stream", "[can
     test_webgl_make_current_result = 0;
 }
 
+TEST_CASE("C++ wrapper stops a canvas when it is destroyed", "[canvas_host]")
+{
+    test_script_int_result = 1;
+    test_reset();
+
+    {
+        canvas_host::WorkerConfig worker;
+        worker.canvas_id = "raii";
+        auto canvas = canvas_host::attach_worker(worker);
+        REQUIRE(canvas.id() == "raii");
+    }
+
+    const std::string script = test_last_script();
+    REQUIRE(contains(script, "__canvas_host_event_channel_raii"));
+    REQUIRE(contains(script, "Module.GL.offscreenCanvases"));
+    REQUIRE(contains(script, "delete Module.GL.offscreenCanvases"));
+}
+
+TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_host]")
+{
+    test_reset();
+
+    canvas_host::WorkerConfig hidden;
+    hidden.canvas_id = "hidden";
+    hidden.display = false;
+    auto hidden_canvas = canvas_host::attach_worker(hidden);
+    REQUIRE(test_last_html()[0] == '\0');
+    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_hidden"));
+
+    std::string displayed;
+    canvas_host::WorkerConfig hooked;
+    hooked.canvas_id = "hooked";
+    hooked.display_hook = [&](std::string_view html) { displayed = html; };
+    auto hooked_canvas = canvas_host::attach_worker(hooked);
+    REQUIRE_FALSE(displayed.empty());
+    REQUIRE(contains(displayed, "<canvas id=\"hooked\""));
+    REQUIRE(test_last_html()[0] == '\0');
+}
+
+TEST_CASE("C++ wrapper can stop explicitly and still be destroyed safely", "[canvas_host]")
+{
+    test_script_int_result = 1;
+    test_reset();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "explicit-stop";
+    auto canvas = canvas_host::attach_worker(worker);
+    canvas.stop();
+    REQUIRE(contains(test_last_script(), "__canvas_host_event_channel_explicit-stop"));
+
+    test_reset();
+    canvas.stop();
+    REQUIRE(std::string(test_last_script()).empty());
+}
+
 TEST_CASE("C++ wrapper rejects malformed event JSON", "[canvas_host]")
 {
     test_script_int_result = 1;

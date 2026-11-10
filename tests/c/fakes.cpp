@@ -36,6 +36,7 @@ const char* test_last_script(void) { return g_last_script.c_str(); }
 void test_reset(void)
 {
     g_last_script.clear();
+    g_html.clear();
     test_webgl_destroyed = 0;
 }
 
