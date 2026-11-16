@@ -574,3 +574,40 @@ test("keyboard handling leaves Tab available for focus navigation", async () => 
     CanvasHost.stop(id);
     await waitFor(() => CanvasHost.get(id) === undefined);
 });
+
+test("worker status messages update the status line and stop with the instance", async () => {
+    const id = "worker-status";
+    addCanvas(id);
+
+    globalThis.storeAsGlobal = async (value, name) => {
+        globalThis[name] = value;
+    };
+
+    await CanvasHost.attach({
+        mode: "worker",
+        id,
+        globalName: "__test_worker_status_canvas",
+        width: 100,
+        height: 50,
+        statusText: "Transferred"
+    });
+
+    const status = new BroadcastChannel("canvas-host-status");
+    status.postMessage({ target: id, type: "status", text: "Runner running" });
+    await waitFor(() => statusText(id) === "Runner running");
+
+    status.postMessage({ target: id, type: "error", message: "boom" });
+    await waitFor(() => statusText(id) === "Canvas failed: boom");
+
+    status.postMessage({ target: "someone-else", type: "status", text: "Wrong" });
+    await delay(20);
+    assert.equal(statusText(id), "Canvas failed: boom");
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+
+    status.postMessage({ target: id, type: "status", text: "Late" });
+    await delay(20);
+    assert.notEqual(statusText(id), "Late");
+    status.close();
+});

@@ -58,6 +58,7 @@ namespace CanvasHostRuntime {
         if (instance.control) {
             instance.control.onmessage = null;
         }
+        instance.status.onmessage = null;
         for (const channel of [instance.events, instance.status, instance.control]) {
             channel?.close();
         }
@@ -145,6 +146,27 @@ namespace CanvasHostRuntime {
         instance.control = control;
         control.onmessage = event => {
             dispatchControl(instance, (event.data || {}) as ControlMessage);
+        };
+
+        // Worker-side runtimes can report status and errors on the same
+        // channel used by Canvas::install_status_listener() in the kernel.
+        instance.status.onmessage = event => {
+            if (instance.closed) {
+                return;
+            }
+            const data = (event.data || {}) as Record<string, unknown>;
+            if (data.target && data.target !== instance.id) {
+                return;
+            }
+            if (data.type === STATUS_MESSAGE) {
+                setStatus(instance.id, String(data.text ?? ""));
+            } else if (data.type === ERROR_MESSAGE) {
+                setStatus(
+                    instance.id,
+                    `Canvas failed: ${String(data.message ?? "unknown error")}`,
+                    true
+                );
+            }
         };
     }
 

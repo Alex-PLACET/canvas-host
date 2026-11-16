@@ -19,7 +19,8 @@ and normalized input events, then drive their own renderer.
   contexts. Pointer, wheel, keyboard, focus, and blur events are normalized into JSON and queued for
   the kernel.
 - **Status reporting.** Readiness, geometry, and errors are exposed to the kernel without blocking the
-  interpreter thread.
+  interpreter thread. Worker-side runtimes can publish `status` and `error` messages on the canvas
+  status channel; the page updates the status line and the kernel records the error.
 
 ## Requirements
 

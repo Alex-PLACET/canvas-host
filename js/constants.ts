@@ -10,6 +10,8 @@ namespace CanvasHostRuntime {
     export const STATUS_CHANNEL = "canvas-host-status";
 
     export const CONTROL_STOP = "stop";
+    export const STATUS_MESSAGE = "status";
+    export const ERROR_MESSAGE = "error";
     export const MODE_MAIN = "main";
     export const MODE_WORKER = "worker";
     export const STORE_AS_GLOBAL = "storeAsGlobal";
