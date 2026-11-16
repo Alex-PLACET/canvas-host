@@ -80,6 +80,7 @@ struct MainConfig : CanvasConfig
      */
     MainConfig() { status_text = default_application_status_text; }
 
+    bool hidpi = true;                /**< Use devicePixelRatio for the backing store. */
     std::string script;               /**< JavaScript file that defines the application factory. */
     std::string factory;              /**< Global factory function name. */
     std::string start;                /**< Optional start function exported by the application. */

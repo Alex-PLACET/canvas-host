@@ -122,7 +122,7 @@ Canvas attach_main(MainConfig config)
     data["appGlobal"] = config.app_global;
     data["options"] = config.options;
     data["statusText"] = config.status_text;
-    data["hidpi"] = true;
+    data["hidpi"] = config.hidpi;
 
     display_canvas(config, data);
     return Canvas(Canvas::Mode::MainThreadApp,
@@ -130,7 +130,7 @@ Canvas attach_main(MainConfig config)
                   {},
                   config.width,
                   config.height,
-                  true,
+                  config.hidpi,
                   config.log_stream);
 }
 
