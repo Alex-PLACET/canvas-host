@@ -210,6 +210,10 @@ namespace CanvasHostRuntime {
         const instance: CanvasHostInstance = {
             id,
             canvas,
+            pixelWidth,
+            pixelHeight,
+            dpr,
+            hidpi: config.hidpi !== false,
             globalName: config.globalName,
             mode: config.mode,
             app: null,

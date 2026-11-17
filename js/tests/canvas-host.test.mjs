@@ -653,3 +653,49 @@ test("main canvases route input to a MessagePort", async () => {
     await waitFor(() => CanvasHost.get(id) === undefined);
     channel.port2.close();
 });
+
+test("canvas metrics update input normalization after transfer", async () => {
+    const id = "main-metrics";
+    addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    CanvasHost.setCanvasMetrics(id, 300, 200, 3);
+    assert.equal(globalThis[`__canvas_host_pixel_width_${id}`], 300);
+    assert.equal(globalThis[`__canvas_host_pixel_height_${id}`], 200);
+    assert.equal(globalThis[`__canvas_host_dpr_${id}`], 3);
+
+    const channel = new MessageChannel();
+    CanvasHost.setEventPort(id, channel.port1);
+    const eventPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("metrics event was not delivered")), 2000);
+        channel.port2.onmessage = event => {
+            clearTimeout(timer);
+            resolve(event.data);
+        };
+        channel.port2.start();
+    });
+
+    document.getElementById(id).dispatchEvent(pointerEvent("pointermove", {
+        clientX: 20,
+        clientY: 10
+    }));
+
+    const data = await eventPromise;
+    assert.equal(data.pixelWidth, 300);
+    assert.equal(data.pixelHeight, 200);
+    assert.equal(data.dpr, 3);
+    assert.equal(data.deviceX, 30);
+    assert.equal(data.deviceY, 20);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    channel.port2.close();
+});

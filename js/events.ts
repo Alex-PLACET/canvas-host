@@ -30,18 +30,20 @@ namespace CanvasHostRuntime {
             const rect = canvas.getBoundingClientRect();
             const cssWidth = Math.max(MIN_CSS_DIMENSION, rect.width);
             const cssHeight = Math.max(MIN_CSS_DIMENSION, rect.height);
+            const pixelWidth = instance.pixelWidth || canvas.width;
+            const pixelHeight = instance.pixelHeight || canvas.height;
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
             return {
                 x,
                 y,
-                deviceX: x * (canvas.width / cssWidth),
-                deviceY: y * (canvas.height / cssHeight),
+                deviceX: x * (pixelWidth / cssWidth),
+                deviceY: y * (pixelHeight / cssHeight),
                 cssWidth,
                 cssHeight,
-                pixelWidth: canvas.width,
-                pixelHeight: canvas.height,
-                dpr: canvas.width / cssWidth
+                pixelWidth,
+                pixelHeight,
+                dpr: pixelWidth / cssWidth
             };
         };
 

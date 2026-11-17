@@ -47,6 +47,14 @@ namespace CanvasHostRuntime {
         readonly id: string;
         /** Canvas element. */
         readonly canvas: HTMLCanvasElement;
+        /** Backing-store width in device pixels. */
+        pixelWidth: number;
+        /** Backing-store height in device pixels. */
+        pixelHeight: number;
+        /** Backing-store device pixel ratio. */
+        dpr: number;
+        /** Whether the backing store follows devicePixelRatio. */
+        readonly hidpi: boolean;
         /** Worker global name for worker mode. */
         readonly globalName?: string;
         /** Hosting mode. */
@@ -125,6 +133,7 @@ namespace CanvasHostRuntime {
         get(id: string): CanvasHostInstance | undefined;
         list(): string[];
         setEventPort(id: string, port: MessagePort | null): void;
+        setCanvasMetrics(id: string, width: number, height: number, dpr: number): void;
     }
 
     export type Root = typeof globalThis & {

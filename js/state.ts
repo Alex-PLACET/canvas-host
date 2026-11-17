@@ -221,4 +221,23 @@ namespace CanvasHostRuntime {
         instance.eventPort = port;
         port?.start();
     }
+
+    export function setCanvasMetrics(
+        id: string,
+        pixelWidth: number,
+        pixelHeight: number,
+        dpr: number
+    ): void {
+        const instance = instances.get(id);
+        if (!instance) {
+            throw new Error(`unknown canvas: ${id}`);
+        }
+        if (instance.closed) {
+            throw new Error(`canvas is closed: ${id}`);
+        }
+        instance.pixelWidth = Math.max(1, Math.round(pixelWidth));
+        instance.pixelHeight = Math.max(1, Math.round(pixelHeight));
+        instance.dpr = dpr;
+        publishInfo(id, instance.pixelWidth, instance.pixelHeight, dpr);
+    }
 }

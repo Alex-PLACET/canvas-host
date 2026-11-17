@@ -13,7 +13,8 @@ namespace CanvasHostRuntime {
             stop: id => send(id, { type: CONTROL_STOP }),
             get: id => instances.get(id),
             list: () => [...instances.keys()],
-            setEventPort
+            setEventPort,
+            setCanvasMetrics
         } satisfies CanvasHostApi;
     }
 }
