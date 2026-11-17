@@ -59,6 +59,8 @@ namespace CanvasHostRuntime {
         controlHandler: ControlHandler | null;
         /** Input event channel. */
         readonly events: BroadcastChannel;
+        /** Optional direct input port for a remote application. */
+        eventPort?: MessagePort | null;
         /** Status channel. */
         readonly status: BroadcastChannel;
         /** Control channel. */
@@ -122,6 +124,7 @@ namespace CanvasHostRuntime {
         stop(id: string): void;
         get(id: string): CanvasHostInstance | undefined;
         list(): string[];
+        setEventPort(id: string, port: MessagePort | null): void;
     }
 
     export type Root = typeof globalThis & {

@@ -58,6 +58,12 @@ namespace CanvasHostRuntime {
         if (instance.control) {
             instance.control.onmessage = null;
         }
+        if (instance.eventPort) {
+            try {
+                instance.eventPort.close();
+            } catch (ignored) {}
+            instance.eventPort = null;
+        }
         instance.status.onmessage = null;
         for (const channel of [instance.events, instance.status, instance.control]) {
             channel?.close();
@@ -197,5 +203,22 @@ namespace CanvasHostRuntime {
             throw new Error("canvas-host: control message must be an object");
         }
         dispatchControl(instance, { target: id, ...message });
+    }
+
+    export function setEventPort(id: string, port: MessagePort | null): void {
+        const instance = instances.get(id);
+        if (!instance) {
+            throw new Error(`unknown canvas: ${id}`);
+        }
+        if (instance.closed) {
+            throw new Error(`canvas is closed: ${id}`);
+        }
+        if (instance.eventPort && instance.eventPort !== port) {
+            try {
+                instance.eventPort.close();
+            } catch (ignored) {}
+        }
+        instance.eventPort = port;
+        port?.start();
     }
 }

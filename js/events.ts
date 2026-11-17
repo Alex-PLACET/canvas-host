@@ -10,12 +10,19 @@ namespace CanvasHostRuntime {
         const post = (
             type: string,
             data: Record<string, unknown> = {}
-        ): void => events.postMessage({
-            target: id,
-            type,
-            eventTime: performance.timeOrigin + performance.now(),
-            ...data
-        });
+        ): void => {
+            const message = {
+                target: id,
+                type,
+                eventTime: performance.timeOrigin + performance.now(),
+                ...data
+            };
+            if (instance.eventPort) {
+                instance.eventPort.postMessage(message);
+            } else {
+                events.postMessage(message);
+            }
+        };
 
         const position = (
             event: MouseEvent | PointerEvent | WheelEvent

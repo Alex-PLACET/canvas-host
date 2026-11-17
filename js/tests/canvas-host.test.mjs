@@ -611,3 +611,45 @@ test("worker status messages update the status line and stop with the instance",
     assert.notEqual(statusText(id), "Late");
     status.close();
 });
+
+test("main canvases route input to a MessagePort", async () => {
+    const id = "main-event-port";
+    addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    const channel = new MessageChannel();
+    CanvasHost.setEventPort(id, channel.port1);
+    const eventPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("port event was not delivered")), 2000);
+        channel.port2.onmessage = event => {
+            clearTimeout(timer);
+            resolve(event.data);
+        };
+        channel.port2.start();
+    });
+
+    document.getElementById(id).dispatchEvent(pointerEvent("pointerdown", {
+        clientX: 12,
+        clientY: 8,
+        pointerId: 5
+    }));
+
+    const data = await eventPromise;
+    assert.equal(data.target, id);
+    assert.equal(data.type, "pointerdown");
+    assert.equal(data.pointerId, 5);
+    assert.equal(data.cssWidth, 100);
+    assert.equal(data.pixelWidth, 200);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    channel.port2.close();
+});
