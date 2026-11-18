@@ -131,6 +131,11 @@ double Canvas::device_pixel_ratio() const
                                     : detail::kDefaultDevicePixelRatio;
 }
 
+std::string Canvas::selector() const
+{
+    return m_id.empty() ? std::string() : "#" + m_id;
+}
+
 bool Canvas::ready() const
 {
     if (m_id.empty())
@@ -425,8 +430,77 @@ void Canvas::send(const nl::json& message) const
     run_script(script);
 }
 
+void Canvas::start_frame_loop(std::function<bool()> frame)
+{
+    if (m_id.empty())
+    {
+        throw std::runtime_error("canvas-host: start_frame_loop() needs an attached canvas");
+    }
+    if (!frame)
+    {
+        throw std::runtime_error("canvas-host: start_frame_loop() needs a callback");
+    }
+
+    stop_frame_loop();
+    m_frame = std::move(frame);
+
+    // emscripten_request_animation_frame_loop resolves its callback through
+    // getWasmTableEntry, which indexes the main module's table. This function
+    // lives in the main module, so the pointer is already a valid index there.
+    emscripten_request_animation_frame_loop(&Canvas::frame_tick, this);
+}
+
+void Canvas::stop_frame_loop()
+{
+    // Dropping the callback is what stops the loop: frame_tick returns false on
+    // its next frame. The browser offers no handle for this loop variant.
+    m_frame = nullptr;
+}
+
+bool Canvas::frame_tick(double, void* user)
+{
+    auto* canvas = static_cast<Canvas*>(user);
+    if (!canvas)
+    {
+        return false;
+    }
+    if (!canvas->m_frame)
+    {
+        return false;
+    }
+
+    bool keep_running = false;
+    try
+    {
+        keep_running = canvas->m_frame();
+    }
+    catch (...)
+    {
+        if (std::ostream* stream = canvas->log_stream())
+        {
+            try
+            {
+                *stream << "canvas-host: frame callback threw" << std::endl;
+            }
+            catch (...)
+            {
+                // A failing diagnostic stream must not restart the loop.
+            }
+        }
+        keep_running = false;
+    }
+
+    if (!keep_running)
+    {
+        canvas->m_frame = nullptr;
+    }
+    return keep_running;
+}
+
 void Canvas::stop()
 {
+    stop_frame_loop();
+
     if (m_id.empty() || m_stopped)
     {
         return;

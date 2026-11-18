@@ -3,6 +3,39 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
+namespace
+{
+/** @brief Frame callback last registered by emscripten_request_animation_frame_loop. */
+bool (*g_frame_callback)(double, void*) = nullptr;
+/** @brief Frame callback user data. */
+void* g_frame_user_data = nullptr;
+} // namespace
+
+void emscripten_request_animation_frame_loop(bool (*cb)(double, void*), void* userData)
+{
+    g_frame_callback = cb;
+    g_frame_user_data = userData;
+}
+
+extern "C"
+{
+/** @brief Run one registered frame callback and report whether to continue. */
+int test_run_frame(void)
+{
+    return g_frame_callback ? (g_frame_callback(0.0, g_frame_user_data) ? 1 : 0) : -1;
+}
+
+/** @brief Report whether a frame callback is registered. */
+int test_has_frame_callback(void) { return g_frame_callback ? 1 : 0; }
+}
+
+/// Reset the fake frame loop state between tests.
+extern "C" void test_reset_frame(void)
+{
+    g_frame_callback = nullptr;
+    g_frame_user_data = nullptr;
+}
+
 #include <xeus/xinterpreter.hpp>
 
 #include <nlohmann/json.hpp>

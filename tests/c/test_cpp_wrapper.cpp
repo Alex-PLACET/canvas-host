@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdio>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,10 @@ static_assert(std::is_move_constructible_v<canvas_host::Canvas>);
 
 extern "C"
 {
+int test_run_frame(void);
+int test_has_frame_callback(void);
+void test_reset_frame(void);
+
 const char* test_last_html(void);
 const char* test_last_script(void);
 void test_reset(void);
@@ -326,5 +331,90 @@ TEST_CASE("C++ wrapper rejects malformed event JSON", "[canvas_host]")
     canvas_host::nl::json event;
     REQUIRE_THROWS_AS(canvas.poll_event(event), std::runtime_error);
     std::remove(path.c_str());
+    canvas.stop();
+}
+
+TEST_CASE("C++ wrapper exposes the canvas selector", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "selector-canvas";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    // The selector is what a graphics library passes to its surface lookup.
+    REQUIRE(canvas.selector() == "#selector-canvas");
+    canvas.stop();
+}
+
+TEST_CASE("C++ wrapper runs a frame callback until it returns false", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-canvas";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    int frames = 0;
+    canvas.start_frame_loop(
+        [&frames]
+        {
+            ++frames;
+            return frames < 3;
+        });
+    REQUIRE(test_has_frame_callback() == 1);
+
+    // The loop stops on its own once the callback returns false.
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(frames == 3);
+    canvas.stop();
+}
+
+TEST_CASE("C++ wrapper stops the frame loop when the canvas stops", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-stop";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    int frames = 0;
+    canvas.start_frame_loop(
+        [&frames]
+        {
+            ++frames;
+            return true;
+        });
+    REQUIRE(test_has_frame_callback() == 1);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(frames == 1);
+
+    // Stopping drops the callback, so the next frame ends the loop instead of
+    // running the user callback again.
+    canvas.stop_frame_loop();
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(frames == 1);
+    canvas.stop();
+}
+
+TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-empty";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    REQUIRE_THROWS_AS(canvas.start_frame_loop(std::function<bool()>{ }),
+                      std::runtime_error);
     canvas.stop();
 }

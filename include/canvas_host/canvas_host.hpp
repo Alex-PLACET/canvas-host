@@ -211,6 +211,18 @@ public:
     double device_pixel_ratio() const;
 
     /**
+     * @brief Return the CSS selector that resolves this canvas in Emscripten.
+     *
+     * After register_canvas(), Emscripten resolves this selector to the
+     * transferred OffscreenCanvas. Graphics libraries that locate their surface
+     * by selector (VTK's vtkRenderWindow::SetCanvasSelector, for example) can
+     * pass it through unchanged instead of knowing how canvases are registered.
+     *
+     * @return The selector, or an empty string before the canvas has an ID.
+     */
+    std::string selector() const;
+
+    /**
      * @brief Check whether the canvas has been transferred or initialized.
      * @return true when the canvas is ready, false otherwise.
      */
@@ -304,9 +316,34 @@ public:
     void send(const nl::json& message) const;
 
     /**
+     * @brief Run a callback once per display frame.
+     *
+     * The callback runs until it returns false or stop_frame_loop() is called.
+     * This is the supported way to drive a graphics library's event loop from a
+     * side module: emscripten_request_animation_frame_loop resolves its callback
+     * through the main module's function table, so a library cannot schedule its
+     * own callback, but this entry point lives in the main module and can.
+     *
+     * Only one loop runs per Canvas; starting another replaces the callback.
+     *
+     * @param frame Callback returning true to keep running.
+     * @throws std::runtime_error When the loop cannot be scheduled. The previous
+     *         callback keeps running in that case.
+     */
+    void start_frame_loop(std::function<bool()> frame);
+
+    /**
+     * @brief Stop the loop started by start_frame_loop().
+     *
+     * Safe to call when no loop is running.
+     */
+    void stop_frame_loop();
+
+    /**
      * @brief Stop the application and close its browser channels.
      *
-     * Safe to call on an empty Canvas or more than once.
+     * Also stops the frame loop. Safe to call on an empty Canvas or more than
+     * once.
      */
     void stop();
 
@@ -346,6 +383,17 @@ private:
     int pixel_dimension(std::string_view member, std::string_view info, int fallback) const;
 
     /**
+     * @brief Report the frame loop stop flag and re-schedule.
+     *
+     * Static so the animation frame callback can be a plain function pointer.
+     *
+     * @param time Frame timestamp.
+     * @param user The Canvas owning the loop.
+     * @return true to keep the loop running.
+     */
+    static bool frame_tick(double time, void* user);
+
+    /**
      * @brief Run a JavaScript snippet and throw when it reports failure.
      * @param script JavaScript source to execute.
      * @throws std::runtime_error When the script returns zero.
@@ -360,6 +408,7 @@ private:
     bool m_hidpi = true;                     /**< Whether the backing store is HiDPI. */
     std::ostream* m_log_stream = &std::cerr; /**< Stream for diagnostics, or nullptr. */
     std::string m_events_path;               /**< Event queue path, set by start_events(). */
+    std::function<bool()> m_frame;           /**< Frame callback, empty when stopped. */
     std::size_t m_events_offset = 0;         /**< Read offset within the event queue. */
     bool m_stopped = false;                  /**< Whether stop() already ran. */
 

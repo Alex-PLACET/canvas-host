@@ -236,6 +236,52 @@ int canvas_host_has_error(const canvas_host_canvas* canvas);
 const char* canvas_host_error(const canvas_host_canvas* canvas);
 
 /**
+ * @brief Return the CSS selector that resolves this canvas in Emscripten.
+ *
+ * After canvas_host_register_canvas(), Emscripten resolves this selector to the
+ * transferred OffscreenCanvas. Graphics libraries that locate their surface by
+ * selector (VTK's vtkRenderWindow::SetCanvasSelector, for example) can pass it
+ * through unchanged.
+ *
+ * The selector stays valid until the next canvas-host call that returns a string
+ * for this canvas, and is never NULL.
+ *
+ * @param canvas Canvas handle.
+ * @return A selector such as "#canvas-1234-1", or an empty string when the
+ *         canvas has no ID yet.
+ */
+const char* canvas_host_selector(const canvas_host_canvas* canvas);
+
+/**
+ * @brief Run a callback once per display frame.
+ *
+ * The callback runs until it returns zero or canvas_host_stop_frame_loop() is
+ * called. This is the supported way to drive a graphics library's event loop
+ * from a side module: emscripten_request_animation_frame_loop resolves its
+ * callback through the main module's function table, so a library cannot
+ * schedule its own callback, but this entry point lives in the main module.
+ *
+ * Only one loop runs per canvas; starting another replaces the callback.
+ *
+ * @param canvas Canvas handle.
+ * @param frame Callback returning non-zero to keep running.
+ * @param user Opaque pointer passed to the callback.
+ * @return 1 on success, 0 on failure.
+ */
+int canvas_host_start_frame_loop(canvas_host_canvas* canvas,
+                                 int (*frame)(void* user),
+                                 void* user);
+
+/**
+ * @brief Stop the loop started by canvas_host_start_frame_loop().
+ *
+ * Safe to call when no loop is running.
+ *
+ * @param canvas Canvas handle.
+ */
+void canvas_host_stop_frame_loop(canvas_host_canvas* canvas);
+
+/**
  * @brief Register a transferred OffscreenCanvas with Emscripten.
  *
  * Worker mode only. Requires Module.GL to be exported by the kernel.

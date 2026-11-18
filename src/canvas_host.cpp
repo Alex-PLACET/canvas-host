@@ -31,6 +31,7 @@ struct canvas_host_canvas
 
     canvas_host::Canvas canvas;
     mutable std::string error;
+    mutable std::string selector;
 };
 
 namespace
@@ -373,6 +374,41 @@ const char* canvas_host_error(const canvas_host_canvas* canvas)
     return canvas->error.c_str();
 }
 
+const char* canvas_host_selector(const canvas_host_canvas* canvas)
+{
+    if (!canvas)
+    {
+        g_last_error = std::string(kCanvasNullError);
+        return "";
+    }
+    canvas->selector = canvas->canvas.selector();
+    return canvas->selector.c_str();
+}
+
+int canvas_host_start_frame_loop(canvas_host_canvas* canvas,
+                                 int (*frame)(void* user),
+                                 void* user)
+{
+    return canvas_operation<int>(canvas,
+                                 0,
+                                 [&]
+                                 {
+                                     if (!frame)
+                                     {
+                                         throw std::invalid_argument(
+                                             "canvas-host: frame callback is NULL");
+                                     }
+                                     canvas->canvas.start_frame_loop(
+                                         [frame, user] { return frame(user) != 0; });
+                                     return 1;
+                                 });
+}
+
+void canvas_host_stop_frame_loop(canvas_host_canvas* canvas)
+{
+    canvas_operation(canvas, [&] { canvas->canvas.stop_frame_loop(); });
+}
+
 int canvas_host_register_canvas(canvas_host_canvas* canvas)
 {
     return canvas_operation<int>(canvas,
@@ -497,6 +533,20 @@ int canvas_host_send_json(canvas_host_canvas* canvas, const char* json)
 void canvas_host_stop(canvas_host_canvas* canvas)
 {
     canvas_operation(canvas, [&] { canvas->canvas.stop(); });
+}
+
+/**
+ * @brief Provide the thread-local destructor hook libc++abi expects.
+ *
+ * C++ libraries compiled with thread-local destructors import this symbol.
+ * Emscripten's kernel does not export it, so a side module that links such a
+ * library fails to load with an unresolved symbol. canvas-host is always linked
+ * into the kernel, so defining it here makes it available to those modules. This
+ * build has no threads, so there is nothing to register.
+ */
+int __cxa_thread_atexit(void (*)(void*), void*, void*)
+{
+    return 0;
 }
 
 } // extern "C"

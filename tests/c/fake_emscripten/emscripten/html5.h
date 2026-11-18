@@ -32,6 +32,9 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_create_context(
 int emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
 void emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
 
+void emscripten_request_animation_frame_loop(bool (*cb)(double time, void* userData),
+                                             void* userData);
+
 #ifdef __cplusplus
 }
 #endif
