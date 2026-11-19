@@ -28,8 +28,8 @@ namespace CanvasHostRuntime {
             event: MouseEvent | PointerEvent | WheelEvent
         ): Record<string, number> => {
             const rect = canvas.getBoundingClientRect();
-            const cssWidth = Math.max(MIN_CSS_DIMENSION, rect.width);
-            const cssHeight = Math.max(MIN_CSS_DIMENSION, rect.height);
+            const cssWidth = Math.max(1, rect.width);
+            const cssHeight = Math.max(1, rect.height);
             const pixelWidth = instance.pixelWidth || canvas.width;
             const pixelHeight = instance.pixelHeight || canvas.height;
             const x = event.clientX - rect.left;
@@ -73,33 +73,33 @@ namespace CanvasHostRuntime {
         });
 
         const pointerEvents = [
-            EVENT_POINTER_DOWN,
-            EVENT_POINTER_MOVE,
-            EVENT_POINTER_UP,
-            EVENT_POINTER_CANCEL
+            "pointerdown",
+            "pointermove",
+            "pointerup",
+            "pointercancel"
         ] as const satisfies readonly string[];
         for (const type of pointerEvents) {
             canvas.addEventListener(type, event => {
                 const pointer = event as PointerEvent;
-                if (type === EVENT_POINTER_DOWN) {
+                if (type === "pointerdown") {
                     canvas.focus();
                     try {
                         canvas.setPointerCapture(pointer.pointerId);
                     } catch (ignored) {}
-                } else if (type === EVENT_POINTER_UP || type === EVENT_POINTER_CANCEL) {
+                } else if (type === "pointerup" || type === "pointercancel") {
                     try {
                         canvas.releasePointerCapture(pointer.pointerId);
                     } catch (ignored) {}
                 }
                 post(type, pointerData(pointer));
-                if (type === EVENT_POINTER_DOWN || type === EVENT_POINTER_UP) {
+                if (type === "pointerdown" || type === "pointerup") {
                     pointer.preventDefault();
                 }
             }, { signal });
         }
 
-        canvas.addEventListener(EVENT_WHEEL, event => {
-            post(EVENT_WHEEL, {
+        canvas.addEventListener("wheel", event => {
+            post("wheel", {
                 ...position(event),
                 dx: event.deltaX,
                 dy: event.deltaY,
@@ -109,27 +109,27 @@ namespace CanvasHostRuntime {
             event.preventDefault();
         }, { passive: false, signal });
 
-        canvas.addEventListener(EVENT_KEY_DOWN, event => {
-            post(EVENT_KEY_DOWN, keyData(event));
+        canvas.addEventListener("keydown", event => {
+            post("keydown", keyData(event));
             if (PREVENT_DEFAULT_KEYS.has(event.key)) {
                 event.preventDefault();
             }
             event.stopPropagation();
         }, { signal });
 
-        const textEvents = [EVENT_KEY_UP, EVENT_KEY_PRESS] as const satisfies readonly string[];
+        const textEvents = ["keyup", "keypress"] as const satisfies readonly string[];
         for (const type of textEvents) {
             canvas.addEventListener(type, event => {
                 const keyboard = event as KeyboardEvent;
-                post(type, type === EVENT_KEY_PRESS
+                post(type, type === "keypress"
                     ? { ...keyData(keyboard), charCode: keyboard.charCode }
                     : keyData(keyboard));
                 event.stopPropagation();
             }, { signal });
         }
 
-        canvas.addEventListener(EVENT_FOCUS, () => post(EVENT_FOCUS), { signal });
-        canvas.addEventListener(EVENT_BLUR, () => post(EVENT_BLUR), { signal });
+        canvas.addEventListener("focus", () => post("focus"), { signal });
+        canvas.addEventListener("blur", () => post("blur"), { signal });
         canvas.addEventListener("contextmenu", event => event.preventDefault(), { signal });
     }
 }

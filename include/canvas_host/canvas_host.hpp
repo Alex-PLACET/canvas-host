@@ -51,7 +51,6 @@ struct CanvasConfig
     int height = default_canvas_height;            /**< Canvas CSS height in pixels. */
     std::string canvas_id;                         /**< Optional canvas ID; generated when empty. */
     std::string status_text = default_status_text; /**< Text shown below the canvas. */
-    std::string js_path; /**< Optional external runtime URL; empty uses the embedded runtime. */
     std::ostream* log_stream = &std::cerr; /**< Stream for diagnostics; not owned, must outlive
                                                the Canvas. nullptr disables logging. */
     bool display = true; /**< Display the canvas HTML through the notebook. Set to false when
@@ -95,29 +94,13 @@ struct MainConfig : CanvasConfig
     nl::json options = nl::json::object(); /**< Options merged into the factory options. */
 };
 
-namespace detail
-{
-
-/**
- * @brief Quote a string as a JavaScript/JSON string literal.
- *
- * This helper is used when embedding user-provided strings in generated
- * JavaScript.
- *
- * @param value String to quote.
- * @return A JavaScript string literal including the surrounding double quotes.
- */
-std::string js_quote(std::string_view value);
-
-} // namespace detail
-
 /**
  * @brief Handle to an attached canvas or main-thread application.
  *
  * Canvas objects are move-only. Attach functions return a fully initialized
- * Canvas, and moving transfers ownership of its event-queue state. The
- * destructor stops the canvas, so destroying a Canvas closes its browser
- * channels automatically. Canvas operations are not thread-safe.
+ * Canvas, and moving transfers ownership of its event-queue state and frame
+ * loop. The destructor stops the canvas, so destroying a Canvas closes its
+ * browser channels automatically. Canvas operations are not thread-safe.
  */
 class Canvas
 {
@@ -276,32 +259,25 @@ public:
     void start_events();
 
     /**
-     * @brief Read one normalized JSON event line.
-     * @param line Receives the JSON line.
-     * @return true when an event was read, false when the queue is empty.
-     * @throws std::runtime_error On an internal queue or buffer error.
-     */
-    bool poll_event(std::string& line);
-
-    /**
-     * @brief Read one normalized event line, limiting its size.
+     * @brief Read one normalized JSON event line, limiting its size.
      *
      * The event is not consumed when it does not fit in max_size.
      *
      * @param line Receives the JSON line.
-     * @param max_size Maximum line size including the null terminator.
+     * @param max_size Maximum line size including the null terminator, or
+     *        std::string::npos for no limit.
      * @return true when an event was read, false when the queue is empty.
      * @throws std::runtime_error When the line does not fit or the queue
      *         cannot be updated.
      */
-    bool poll_event(std::string& line, std::size_t max_size);
+    bool poll_event(std::string& line, std::size_t max_size = std::string::npos);
 
     /**
      * @brief Read one normalized event as JSON.
      * @param event Receives the parsed event.
-     * @return true when an event was read and parsed, false when the queue is
-     *         empty or the line is not valid JSON.
-     * @throws std::runtime_error On an internal queue or buffer error.
+     * @return true when an event was read, false when the queue is empty.
+     * @throws std::runtime_error When the line is not valid JSON (the line is
+     *         consumed) or on a queue error.
      */
     bool poll_event(nl::json& event);
 
@@ -327,8 +303,8 @@ public:
      * Only one loop runs per Canvas; starting another replaces the callback.
      *
      * @param frame Callback returning true to keep running.
-     * @throws std::runtime_error When the loop cannot be scheduled. The previous
-     *         callback keeps running in that case.
+     * @throws std::runtime_error When the canvas is not attached, is stopped, or
+     *         frame is empty; any running loop is left unchanged.
      */
     void start_frame_loop(std::function<bool()> frame);
 
@@ -359,6 +335,7 @@ private:
      * @brief Construct an attached Canvas with explicit state.
      * @param mode Hosting mode.
      * @param id Canvas ID.
+     * @param owner Token tying worker state to this Canvas.
      * @param global_name Worker global name.
      * @param width CSS width.
      * @param height CSS height.
@@ -367,6 +344,7 @@ private:
      */
     Canvas(Mode mode,
            std::string id,
+           std::string owner,
            std::string global_name,
            int width,
            int height,
@@ -376,11 +354,10 @@ private:
     /**
      * @brief Query one backing-store dimension with a configured fallback.
      * @param member JavaScript member name to query.
-     * @param info Info-global suffix to query when the member is unavailable.
-     * @param fallback Value to return when both queries fail.
+     * @param fallback Value to return when every query fails.
      * @return The queried dimension or fallback.
      */
-    int pixel_dimension(std::string_view member, std::string_view info, int fallback) const;
+    int pixel_dimension(std::string_view member, int fallback) const;
 
     /**
      * @brief Report the frame loop stop flag and re-schedule.
@@ -394,32 +371,34 @@ private:
     static bool frame_tick(double time, void* user);
 
     /**
+     * @brief Throw when the canvas is not attached or has been stopped.
+     * @throws std::runtime_error When the canvas is empty or stopped.
+     */
+    void require_live() const;
+
+    /**
      * @brief Run a JavaScript snippet and throw when it reports failure.
      * @param script JavaScript source to execute.
-     * @throws std::runtime_error When the script returns zero.
+     * @throws std::runtime_error When the script throws or returns zero.
      */
-    void run_script(const std::string& script) const;
+    void run_script(std::string_view body) const;
 
     Mode m_mode = Mode::WorkerOffscreen;     /**< Hosting mode. */
     std::string m_id;                        /**< Canvas ID. */
+    std::string m_owner;                     /**< Token tying worker state to this Canvas. */
     std::string m_global_name;               /**< Worker global name. */
     int m_width = default_canvas_width;      /**< CSS width. */
     int m_height = default_canvas_height;    /**< CSS height. */
     bool m_hidpi = true;                     /**< Whether the backing store is HiDPI. */
     std::ostream* m_log_stream = &std::cerr; /**< Stream for diagnostics, or nullptr. */
     std::string m_events_path;               /**< Event queue path, set by start_events(). */
-    std::function<bool()> m_frame;           /**< Frame callback, empty when stopped. */
+    struct FrameLoop;                        /**< Live frame-loop state owned by frame_tick(). */
+    FrameLoop* m_frame_loop = nullptr;       /**< Live loop state, or nullptr when stopped. */
     std::size_t m_events_offset = 0;         /**< Read offset within the event queue. */
     bool m_stopped = false;                  /**< Whether stop() already ran. */
 
     friend Canvas attach_worker(WorkerConfig config);
     friend Canvas attach_main(MainConfig config);
-    friend int create_webgl2_context(const Canvas& canvas,
-                                     bool alpha,
-                                     bool depth,
-                                     bool stencil,
-                                     bool antialias,
-                                     bool preserve_drawing_buffer);
 };
 
 /**

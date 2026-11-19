@@ -17,15 +17,22 @@ namespace CanvasHostRuntime {
         element.style.color = isError ? ERROR_COLOR : STATUS_COLOR;
     }
 
-    export function setError(id: string, error: unknown): void {
+    export function reportError(id: string, error: unknown): void {
         const message = String(error);
-        setGlobal(`${ERROR_GLOBAL}${id}`, message);
-        const instance = instances.get(id);
-        if (instance && !instance.closed) {
-            instance.status.postMessage({ target: id, type: "error", message });
-        }
-        setStatus(id, `Canvas failed: ${message}`, true);
         console.error("[canvas-host]", message);
+        if (!id) {
+            return;
+        }
+        const channel = new BroadcastChannel(STATUS_CHANNEL);
+        channel.postMessage({ target: id, type: "error", message });
+        setTimeout(() => channel.close(), 100);
+        setStatus(id, `Canvas failed: ${message}`, true);
+    }
+
+    export function setError(instance: CanvasHostInstance, error: unknown): void {
+        if (!instance.closed) {
+            reportError(instance.id, error);
+        }
     }
 
     const postStatus = (
@@ -38,33 +45,14 @@ namespace CanvasHostRuntime {
         }
     };
 
-    export function publishInfo(
-        id: string,
-        width: number,
-        height: number,
-        dpr: number
-    ): void {
-        setGlobal(`${PIXEL_WIDTH_GLOBAL}${id}`, width);
-        setGlobal(`${PIXEL_HEIGHT_GLOBAL}${id}`, height);
-        setGlobal(`${DPR_GLOBAL}${id}`, dpr);
-    }
-
     export function closeInstance(instance: CanvasHostInstance): void {
         if (instance.closed) {
             return;
         }
         instance.closed = true;
         instance.abort.abort();
-        if (instance.control) {
-            instance.control.onmessage = null;
-        }
-        if (instance.eventPort) {
-            try {
-                instance.eventPort.close();
-            } catch (ignored) {}
-            instance.eventPort = null;
-        }
-        instance.status.onmessage = null;
+        instance.eventPort?.close();
+        instance.eventPort = null;
         for (const channel of [instance.events, instance.status, instance.control]) {
             channel?.close();
         }
@@ -84,17 +72,10 @@ namespace CanvasHostRuntime {
                 deleteGlobal(instance.appGlobal);
             }
         }
-        for (const name of [
-            `${READY_GLOBAL}${instance.id}`,
-            `${ERROR_GLOBAL}${instance.id}`,
-            `${PIXEL_WIDTH_GLOBAL}${instance.id}`,
-            `${PIXEL_HEIGHT_GLOBAL}${instance.id}`,
-            `${DPR_GLOBAL}${instance.id}`
-        ]) {
-            deleteGlobal(name);
-        }
         instance.pending.length = 0;
-        instances.delete(instance.id);
+        if (instances.get(instance.id) === instance) {
+            instances.delete(instance.id);
+        }
     }
 
     export async function handleControlMessage(
@@ -104,13 +85,13 @@ namespace CanvasHostRuntime {
         if (instance.closed) {
             return;
         }
-        if (message.type === CONTROL_STOP) {
+        if (message.type === "stop") {
             let failed = false;
             try {
                 await instance.app?.stop?.();
             } catch (error) {
                 failed = true;
-                setError(instance.id, error);
+                setError(instance, error);
             }
             closeInstance(instance);
             if (!failed) {
@@ -135,12 +116,16 @@ namespace CanvasHostRuntime {
         if (message.target && message.target !== instance.id) {
             return;
         }
-        if (instance.mode === MODE_MAIN && !instance.app && message.type !== CONTROL_STOP) {
+        if (message.type === "stop" && message.owner !== undefined &&
+            message.owner !== instance.owner) {
+            return;
+        }
+        if (instance.mode === "main" && !instance.started && message.type !== "stop") {
             instance.pending.push(message);
             return;
         }
         void handleControlMessage(instance, message).catch(error => {
-            setError(instance.id, error);
+            setError(instance, error);
         });
     }
 
@@ -164,9 +149,9 @@ namespace CanvasHostRuntime {
             if (data.target && data.target !== instance.id) {
                 return;
             }
-            if (data.type === STATUS_MESSAGE) {
+            if (data.type === "status") {
                 setStatus(instance.id, String(data.text ?? ""));
-            } else if (data.type === ERROR_MESSAGE) {
+            } else if (data.type === "error") {
                 setStatus(
                     instance.id,
                     `Canvas failed: ${String(data.message ?? "unknown error")}`,
@@ -186,37 +171,30 @@ namespace CanvasHostRuntime {
         if (instance.closed) {
             return;
         }
-        setGlobal(`${READY_GLOBAL}${instance.id}`, true);
         postStatus(instance, "ready", { width, height, dpr });
         setStatus(instance.id, statusText);
     }
 
-    export function send(id: string, message: ControlMessage): void {
+    function openInstance(id: string): CanvasHostInstance {
         const instance = instances.get(id);
         if (!instance) {
             throw new Error(`unknown canvas: ${id}`);
         }
-        if (instance.closed) {
-            throw new Error(`canvas is closed: ${id}`);
-        }
+        return instance;
+    }
+
+    export function send(id: string, message: ControlMessage): void {
+        const instance = openInstance(id);
         if (!isRecord(message)) {
             throw new Error("canvas-host: control message must be an object");
         }
-        dispatchControl(instance, { target: id, ...message });
+        dispatchControl(instance, { ...message, target: id });
     }
 
     export function setEventPort(id: string, port: MessagePort | null): void {
-        const instance = instances.get(id);
-        if (!instance) {
-            throw new Error(`unknown canvas: ${id}`);
-        }
-        if (instance.closed) {
-            throw new Error(`canvas is closed: ${id}`);
-        }
+        const instance = openInstance(id);
         if (instance.eventPort && instance.eventPort !== port) {
-            try {
-                instance.eventPort.close();
-            } catch (ignored) {}
+            instance.eventPort.close();
         }
         instance.eventPort = port;
         port?.start();
@@ -228,16 +206,14 @@ namespace CanvasHostRuntime {
         pixelHeight: number,
         dpr: number
     ): void {
-        const instance = instances.get(id);
-        if (!instance) {
-            throw new Error(`unknown canvas: ${id}`);
-        }
-        if (instance.closed) {
-            throw new Error(`canvas is closed: ${id}`);
-        }
+        const instance = openInstance(id);
         instance.pixelWidth = Math.max(1, Math.round(pixelWidth));
         instance.pixelHeight = Math.max(1, Math.round(pixelHeight));
         instance.dpr = dpr;
-        publishInfo(id, instance.pixelWidth, instance.pixelHeight, dpr);
+        postStatus(instance, "metrics", {
+            width: instance.pixelWidth,
+            height: instance.pixelHeight,
+            dpr
+        });
     }
 }

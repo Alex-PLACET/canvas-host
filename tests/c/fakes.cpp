@@ -3,38 +3,51 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace
 {
-/** @brief Frame callback last registered by emscripten_request_animation_frame_loop. */
-bool (*g_frame_callback)(double, void*) = nullptr;
-/** @brief Frame callback user data. */
-void* g_frame_user_data = nullptr;
+/** @brief One animation-frame loop registered by the implementation. */
+struct FakeLoop
+{
+    bool (*callback)(double, void*); /**< Loop callback. */
+    void* user;                      /**< Callback user data. */
+};
+
+/** @brief Live loops; each registration starts an independent loop, as in Emscripten. */
+std::vector<FakeLoop> g_frame_loops;
 } // namespace
 
 void emscripten_request_animation_frame_loop(bool (*cb)(double, void*), void* userData)
 {
-    g_frame_callback = cb;
-    g_frame_user_data = userData;
+    g_frame_loops.push_back({cb, userData});
 }
 
 extern "C"
 {
-/** @brief Run one registered frame callback and report whether to continue. */
+/** @brief Run every live loop once; return the number of loops still alive. */
 int test_run_frame(void)
 {
-    return g_frame_callback ? (g_frame_callback(0.0, g_frame_user_data) ? 1 : 0) : -1;
+    const std::vector<FakeLoop> loops = std::move(g_frame_loops);
+    g_frame_loops.clear();
+    for (const FakeLoop& loop : loops)
+    {
+        if (loop.callback(0.0, loop.user))
+        {
+            g_frame_loops.push_back(loop);
+        }
+    }
+    return static_cast<int>(g_frame_loops.size());
 }
 
-/** @brief Report whether a frame callback is registered. */
-int test_has_frame_callback(void) { return g_frame_callback ? 1 : 0; }
+/** @brief Report the number of live frame loops. */
+int test_live_frame_loops(void) { return static_cast<int>(g_frame_loops.size()); }
 }
 
 /// Reset the fake frame loop state between tests.
-extern "C" void test_reset_frame(void)
-{
-    g_frame_callback = nullptr;
-    g_frame_user_data = nullptr;
-}
+extern "C" void test_reset_frame(void) { g_frame_loops.clear(); }
 
 #include <xeus/xinterpreter.hpp>
 
@@ -47,7 +60,7 @@ extern "C" void test_reset_frame(void)
 namespace
 {
 
-std::string g_last_script;
+std::vector<std::string> g_scripts;
 std::string g_html;
 
 } // namespace
@@ -64,28 +77,37 @@ int test_webgl_make_current_result = EMSCRIPTEN_RESULT_SUCCESS;
 
 const char* test_last_html(void) { return g_html.c_str(); }
 
-const char* test_last_script(void) { return g_last_script.c_str(); }
+const char* test_last_script(void)
+{
+    static const std::string empty;
+    return g_scripts.empty() ? empty.c_str() : g_scripts.back().c_str();
+}
+
+int test_script_count(void) { return static_cast<int>(g_scripts.size()); }
+
+const char* test_script_at(int index)
+{
+    return index >= 0 && index < static_cast<int>(g_scripts.size()) ? g_scripts[index].c_str() : "";
+}
 
 void test_reset(void)
 {
-    g_last_script.clear();
+    g_scripts.clear();
     g_html.clear();
     test_webgl_destroyed = 0;
 }
 
-double emscripten_get_now(void) { return 1234.0; }
-
-void emscripten_run_script(const char* script) { g_last_script = script ? script : ""; }
+void emscripten_run_script(const char* script) { g_scripts.emplace_back(script ? script : ""); }
 
 int emscripten_run_script_int(const char* script)
 {
-    g_last_script = script ? script : "";
+    g_scripts.emplace_back(script ? script : "");
     return test_script_int_result;
 }
 
 char* emscripten_run_script_string(const char* script)
 {
-    (void)script;
+    g_scripts.emplace_back(script ? script : "");
     return const_cast<char*>(test_script_string_result);
 }
 

@@ -2,16 +2,20 @@
 
 #include <canvas_host/canvas_host.hpp>
 
+#include "canvas_host_detail.hpp"
 #include "test_helpers.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdio>
 #include <functional>
+#include <memory>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 static_assert(!std::is_copy_constructible_v<canvas_host::Canvas>);
 static_assert(std::is_move_constructible_v<canvas_host::Canvas>);
@@ -19,14 +23,17 @@ static_assert(std::is_move_constructible_v<canvas_host::Canvas>);
 extern "C"
 {
 int test_run_frame(void);
-int test_has_frame_callback(void);
+int test_live_frame_loops(void);
 void test_reset_frame(void);
 
 const char* test_last_html(void);
 const char* test_last_script(void);
+const char* test_script_at(int index);
+int test_script_count(void);
 void test_reset(void);
 
 extern int test_script_int_result;
+extern const char* test_script_string_result;
 extern int test_webgl_destroyed;
 extern int test_webgl_create_result;
 extern int test_webgl_make_current_result;
@@ -270,7 +277,7 @@ TEST_CASE("C++ wrapper stops a canvas when it is destroyed", "[canvas_host]")
     }
 
     const std::string script = test_last_script();
-    REQUIRE(contains(script, "__canvas_host_event_channel_raii"));
+    REQUIRE(contains(script, "__canvas_host_info_raii"));
     REQUIRE(contains(script, "Module.GL.offscreenCanvases"));
     REQUIRE(contains(script, "delete Module.GL.offscreenCanvases"));
 }
@@ -284,7 +291,7 @@ TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_h
     hidden.display = false;
     auto hidden_canvas = canvas_host::attach_worker(hidden);
     REQUIRE(test_last_html()[0] == '\0');
-    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_hidden"));
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_hidden"));
 
     std::string displayed;
     canvas_host::WorkerConfig hooked;
@@ -305,7 +312,7 @@ TEST_CASE("C++ wrapper can stop explicitly and still be destroyed safely", "[can
     worker.canvas_id = "explicit-stop";
     auto canvas = canvas_host::attach_worker(worker);
     canvas.stop();
-    REQUIRE(contains(test_last_script(), "__canvas_host_event_channel_explicit-stop"));
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_explicit-stop"));
 
     test_reset();
     canvas.stop();
@@ -365,7 +372,7 @@ TEST_CASE("C++ wrapper runs a frame callback until it returns false", "[canvas_h
             ++frames;
             return frames < 3;
         });
-    REQUIRE(test_has_frame_callback() == 1);
+    REQUIRE(test_live_frame_loops() == 1);
 
     // The loop stops on its own once the callback returns false.
     REQUIRE(test_run_frame() == 1);
@@ -392,7 +399,7 @@ TEST_CASE("C++ wrapper stops the frame loop when the canvas stops", "[canvas_hos
             ++frames;
             return true;
         });
-    REQUIRE(test_has_frame_callback() == 1);
+    REQUIRE(test_live_frame_loops() == 1);
     REQUIRE(test_run_frame() == 1);
     REQUIRE(frames == 1);
 
@@ -414,7 +421,188 @@ TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]"
     worker.canvas_id = "frame-empty";
     auto canvas = canvas_host::attach_worker(worker);
 
-    REQUIRE_THROWS_AS(canvas.start_frame_loop(std::function<bool()>{ }),
-                      std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.start_frame_loop(std::function<bool()>{}), std::runtime_error);
+    canvas.stop();
+}
+
+TEST_CASE("Restarting the frame loop runs one callback per frame", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-restart";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    int a = 0;
+    int b = 0;
+    canvas.start_frame_loop(
+        [&a]
+        {
+            ++a;
+            return true;
+        });
+    canvas.start_frame_loop(
+        [&b]
+        {
+            ++b;
+            return true;
+        });
+
+    // The first registration must not keep firing alongside the second.
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(a == 0);
+    REQUIRE(b == 1);
+
+    // The browser cannot cancel a scheduled frame, so drain it.
+    canvas.stop();
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(a == 0);
+    REQUIRE(b == 1);
+}
+
+TEST_CASE("A destroyed canvas ends its frame loop", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-destroyed";
+    auto canvas = std::make_unique<canvas_host::Canvas>(canvas_host::attach_worker(worker));
+
+    int n = 0;
+    canvas->start_frame_loop(
+        [&n]
+        {
+            ++n;
+            return true;
+        });
+    canvas.reset();
+
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(n == 0);
+}
+
+TEST_CASE("Moving a canvas moves its frame loop", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-move";
+    auto a = canvas_host::attach_worker(worker);
+
+    int n = 0;
+    a.start_frame_loop(
+        [&n]
+        {
+            ++n;
+            return true;
+        });
+
+    canvas_host::Canvas b = std::move(a);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(n == 1);
+
+    b.stop_frame_loop();
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(n == 1);
+}
+
+TEST_CASE("A frame callback can stop its own loop", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-reentrant";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    const std::string payload(64, 'x');
+    int n = 0;
+    canvas.start_frame_loop(
+        [&canvas, &n, payload]
+        {
+            canvas.stop_frame_loop();
+            ++n;
+            return payload.size() == 64;
+        });
+
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(n == 1);
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(n == 1);
+    canvas.stop();
+}
+
+TEST_CASE("A stopped canvas rejects new work", "[canvas_host]")
+{
+    test_script_int_result = 1;
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "stopped-work";
+    auto canvas = canvas_host::attach_worker(worker);
+    canvas.stop();
+
+    REQUIRE_THROWS_AS(canvas.start_events(), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.send(canvas_host::nl::json{{"type", "x"}}), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.register_canvas(), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.start_frame_loop([] { return true; }), std::runtime_error);
+
+    test_script_int_result = 0;
+}
+
+TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+
+    canvas_host::WorkerConfig config;
+    config.canvas_id = "same-id";
+    auto canvas = canvas_host::attach_worker(config);
+    const std::string first_install = test_last_script();
+    canvas = canvas_host::attach_worker(config);
+    const std::string second_install = test_script_at(test_script_count() - 2);
+    const std::string old_stop = test_script_at(test_script_count() - 1);
+
+    const std::regex install_owner(R"re(owner: "([^"]+)")re");
+    const std::regex stop_owner(R"re(owner === "([^"]+)")re");
+    std::smatch first_match;
+    std::smatch second_match;
+    std::smatch stop_match;
+    REQUIRE(std::regex_search(first_install, first_match, install_owner));
+    REQUIRE(std::regex_search(second_install, second_match, install_owner));
+    REQUIRE(std::regex_search(old_stop, stop_match, stop_owner));
+
+    const std::string first = first_match[1];
+    const std::string second = second_match[1];
+    REQUIRE_FALSE(first.empty());
+    REQUIRE_FALSE(second.empty());
+    REQUIRE(first != second);
+    REQUIRE(std::string(stop_match[1]) == first);
+    REQUIRE(contains(test_last_html(), "\"owner\":\"" + second + "\""));
+    canvas.stop();
+}
+
+TEST_CASE("Main-thread canvases report the DPR published by the page", "[canvas_host]")
+{
+    test_script_int_result = 0;
+    test_reset();
+
+    canvas_host::MainConfig app;
+    app.canvas_id = "main-dpr";
+    app.factory = "createApp";
+    auto canvas = canvas_host::attach_main(app);
+
+    REQUIRE(contains(test_last_script(), "'metrics'"));
+    test_script_string_result = "1.5";
+    REQUIRE(canvas.device_pixel_ratio() == 1.5);
+    test_script_string_result = "";
     canvas.stop();
 }

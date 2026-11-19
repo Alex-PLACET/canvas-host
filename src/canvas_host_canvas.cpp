@@ -11,7 +11,9 @@
 #include <emscripten/html5.h>
 
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <ios>
@@ -24,8 +26,15 @@
 namespace canvas_host
 {
 
+struct Canvas::FrameLoop
+{
+    std::function<bool()> frame; /**< User callback. */
+    Canvas* owner;               /**< Owning canvas, or nullptr once cancelled. */
+};
+
 Canvas::Canvas(Mode mode,
                std::string id,
+               std::string owner,
                std::string global_name,
                int width,
                int height,
@@ -33,6 +42,7 @@ Canvas::Canvas(Mode mode,
                std::ostream* log_stream)
     : m_mode(mode)
     , m_id(std::move(id))
+    , m_owner(std::move(owner))
     , m_global_name(std::move(global_name))
     , m_width(width)
     , m_height(height)
@@ -55,21 +65,22 @@ Canvas::~Canvas()
 
 Canvas::Canvas(Canvas&& other) noexcept
     : m_mode(other.m_mode)
-    , m_id(std::move(other.m_id))
-    , m_global_name(std::move(other.m_global_name))
+    , m_id(std::exchange(other.m_id, {}))
+    , m_owner(std::exchange(other.m_owner, {}))
+    , m_global_name(std::exchange(other.m_global_name, {}))
     , m_width(other.m_width)
     , m_height(other.m_height)
     , m_hidpi(other.m_hidpi)
     , m_log_stream(other.m_log_stream)
-    , m_events_path(std::move(other.m_events_path))
-    , m_events_offset(other.m_events_offset)
-    , m_stopped(other.m_stopped)
+    , m_events_path(std::exchange(other.m_events_path, {}))
+    , m_frame_loop(std::exchange(other.m_frame_loop, nullptr))
+    , m_events_offset(std::exchange(other.m_events_offset, 0))
+    , m_stopped(std::exchange(other.m_stopped, true))
 {
-    other.m_id.clear();
-    other.m_global_name.clear();
-    other.m_events_path.clear();
-    other.m_events_offset = 0;
-    other.m_stopped = true;
+    if (m_frame_loop)
+    {
+        m_frame_loop->owner = this;
+    }
 }
 
 Canvas& Canvas::operator=(Canvas&& other) noexcept
@@ -88,21 +99,21 @@ Canvas& Canvas::operator=(Canvas&& other) noexcept
     }
 
     m_mode = other.m_mode;
-    m_id = std::move(other.m_id);
-    m_global_name = std::move(other.m_global_name);
+    m_id = std::exchange(other.m_id, {});
+    m_owner = std::exchange(other.m_owner, {});
+    m_global_name = std::exchange(other.m_global_name, {});
     m_width = other.m_width;
     m_height = other.m_height;
     m_hidpi = other.m_hidpi;
     m_log_stream = other.m_log_stream;
-    m_events_path = std::move(other.m_events_path);
-    m_events_offset = other.m_events_offset;
-    m_stopped = other.m_stopped;
-
-    other.m_id.clear();
-    other.m_global_name.clear();
-    other.m_events_path.clear();
-    other.m_events_offset = 0;
-    other.m_stopped = true;
+    m_events_path = std::exchange(other.m_events_path, {});
+    m_frame_loop = std::exchange(other.m_frame_loop, nullptr);
+    m_events_offset = std::exchange(other.m_events_offset, 0);
+    m_stopped = std::exchange(other.m_stopped, true);
+    if (m_frame_loop)
+    {
+        m_frame_loop->owner = this;
+    }
     return *this;
 }
 
@@ -120,21 +131,35 @@ int Canvas::height() const { return m_height; }
 
 bool Canvas::hidpi() const { return m_hidpi; }
 
-int Canvas::pixel_width() const { return pixel_dimension("width", "pixel_width", m_width); }
+int Canvas::pixel_width() const { return pixel_dimension("width", m_width); }
 
-int Canvas::pixel_height() const { return pixel_dimension("height", "pixel_height", m_height); }
+int Canvas::pixel_height() const { return pixel_dimension("height", m_height); }
 
 double Canvas::device_pixel_ratio() const
 {
+    if (m_mode == Mode::MainThreadApp && !m_id.empty())
+    {
+        const std::string expression =
+            std::format("String((function(i) {{ return i && i.dpr ? i.dpr : 0; }})({}))",
+                        detail::owned_info(m_id, m_owner));
+        const char* value = emscripten_run_script_string(expression.c_str());
+        if (value)
+        {
+            const double ratio = std::strtod(value, nullptr);
+            if (ratio > 0)
+            {
+                return ratio;
+            }
+        }
+    }
+    // The worker kernel may resize its OffscreenCanvas itself, so derive the
+    // ratio from the backing store there.
     const int width = pixel_width();
     return m_width > 0 && width > 0 ? static_cast<double>(width) / static_cast<double>(m_width)
                                     : detail::kDefaultDevicePixelRatio;
 }
 
-std::string Canvas::selector() const
-{
-    return m_id.empty() ? std::string() : "#" + m_id;
-}
+std::string Canvas::selector() const { return m_id.empty() ? std::string() : "#" + m_id; }
 
 bool Canvas::ready() const
 {
@@ -142,13 +167,27 @@ bool Canvas::ready() const
     {
         return false;
     }
-    return detail::js_truthy(m_mode == Mode::WorkerOffscreen ? m_global_name
-                                                             : detail::ready_global(m_id));
+    std::string condition = "i && i.ready";
+    if (m_mode == Mode::WorkerOffscreen)
+    {
+        condition += std::format(" && globalThis[{}]", detail::js_quote(m_global_name));
+    }
+    return emscripten_run_script_int(std::format("(function(i) {{ return {} ? 1 : 0; }})({})",
+                                                 condition,
+                                                 detail::owned_info(m_id, m_owner))
+                                         .c_str()) != 0;
 }
 
 bool Canvas::has_error() const
 {
-    return !m_id.empty() && detail::js_truthy(detail::error_global(m_id));
+    if (m_id.empty())
+    {
+        return false;
+    }
+    return emscripten_run_script_int(
+               std::format("(function(i) {{ return i && i.error ? 1 : 0; }})({})",
+                           detail::owned_info(m_id, m_owner))
+                   .c_str()) != 0;
 }
 
 std::string Canvas::error() const
@@ -157,14 +196,10 @@ std::string Canvas::error() const
     {
         return std::string(detail::kUnknownError);
     }
-    std::string message = detail::read_file(detail::error_path(m_id));
-    if (!message.empty())
-    {
-        return message;
-    }
-    const std::string script =
-        std::format("String(globalThis[{}] || '')", detail::js_quote(detail::error_global(m_id)));
-    const char* value = emscripten_run_script_string(script.c_str());
+    const char* value = emscripten_run_script_string(
+        std::format("(function(i) {{ return i && i.error ? String(i.error) : ''; }})({})",
+                    detail::owned_info(m_id, m_owner))
+            .c_str());
     return value && *value ? std::string(value) : std::string(detail::kUnknownError);
 }
 
@@ -180,61 +215,54 @@ void Canvas::require_ready() const
     {
         throw std::runtime_error(std::format("{}{}", detail::kErrorPrefix, error()));
     }
-    throw std::runtime_error(std::string(detail::kNotReadyError));
+    throw std::runtime_error("canvas-host: the canvas is not ready yet. "
+                             "Run the attach cell, wait for the output to render, then run "
+                             "this cell.");
 }
 
 void Canvas::register_canvas() const
 {
-    if (m_id.empty())
-    {
-        throw std::runtime_error(std::string(detail::kNotAttachedError));
-    }
+    require_live();
     if (m_mode != Mode::WorkerOffscreen)
     {
-        throw std::runtime_error(std::string(detail::kWorkerOnlyError));
+        throw std::runtime_error("canvas-host: register_canvas is worker-only");
     }
     require_ready();
 
-    const std::string error_name = detail::error_global(m_id);
-    const std::string error_file = detail::error_path(m_id);
+    run_script(std::format(
+        R"JS(var canvas = globalThis[{0}];
+if (!canvas) throw new Error('canvas has not been transferred yet');
+if (!Module.GL || !Module.GL.offscreenCanvases) {{
+    throw new Error(
+        'Module.GL is not available; rebuild xeus-cpp with '
+        + '-sEXPORTED_RUNTIME_METHODS=GL'
+    );
+}}
+Module.canvas = canvas;
+Module.GL.offscreenCanvases['canvas'] = canvas;
+Module.GL.offscreenCanvases[{1}] = canvas;
+)JS",
+        detail::js_quote(m_global_name),
+        detail::js_quote(m_id)));
+}
+
+void Canvas::run_script(std::string_view body) const
+{
     const std::string script = std::format(
         R"JS((function() {{
     try {{
-        delete globalThis[{0}];
-        try {{ Module.FS.unlink({1}); }} catch (e) {{}}
-        var canvas = globalThis[{2}];
-        if (!canvas) throw new Error('canvas has not been transferred yet');
-        if (!Module.GL || !Module.GL.offscreenCanvases) {{
-            throw new Error(
-                'Module.GL is not available; rebuild xeus-cpp with '
-                + '-sEXPORTED_RUNTIME_METHODS=GL'
-            );
-        }}
-        Module.canvas = canvas;
-        Module.GL.offscreenCanvases['canvas'] = canvas;
-        Module.GL.offscreenCanvases[{3}] = canvas;
-        return 1;
+{}
+        return '';
     }} catch (e) {{
-        var message = String(e);
-        globalThis[{0}] = message;
-        try {{ Module.FS.writeFile({1}, message); }} catch (ignored) {{}}
-        return 0;
+        return (e && e.message ? String(e.message) : String(e)) || 'unknown error';
     }}
 }})()
 )JS",
-        detail::js_quote(error_name),
-        detail::js_quote(error_file),
-        detail::js_quote(m_global_name),
-        detail::js_quote(m_id));
-
-    run_script(script);
-}
-
-void Canvas::run_script(const std::string& script) const
-{
-    if (emscripten_run_script_int(script.c_str()) == 0)
+        body);
+    const char* result = emscripten_run_script_string(script.c_str());
+    if (result && *result)
     {
-        throw std::runtime_error(std::format("{}{}", detail::kErrorPrefix, error()));
+        throw std::runtime_error(std::format("{}{}", detail::kErrorPrefix, result));
     }
 }
 
@@ -248,63 +276,38 @@ void Canvas::destroy_webgl2_context(int handle) const
 
 void Canvas::start_events()
 {
-    if (m_id.empty())
-    {
-        throw std::runtime_error(std::string(detail::kNotAttachedError));
-    }
+    require_live();
 
-    const std::string error_name = detail::error_global(m_id);
-    const std::string error_file = detail::error_path(m_id);
-    const std::string channel_name = std::string(detail::kEventChannelPrefix) + m_id;
     const std::string events_file = detail::events_path(m_id);
-
-    const std::string script = std::format(
-        R"JS((function() {{
+    const std::string body = std::format(
+        R"JS(var info = {0};
+if (!info) throw new Error('canvas was stopped or replaced by a newer attach');
+if (info.events) info.events.close();
+try {{ Module.FS.unlink({1}); }} catch (e) {{}}
+Module.FS.writeFile({1}, '');
+var channel = new BroadcastChannel('canvas-host-events');
+channel.onmessage = function(event) {{
+    var data = event.data || {{}};
+    if (data.target && data.target !== {2}) return;
+    var line = JSON.stringify(data) + '\n';
+    var size = 0;
+    try {{ size = Module.FS.stat({1}).size; }} catch (e) {{}}
+    if (size + line.length >= {3}) return;
     try {{
-        delete globalThis[{0}];
-        try {{ Module.FS.unlink({1}); }} catch (e) {{}}
-        if (globalThis[{2}]) {{
-            globalThis[{2}].close();
-        }}
-        try {{ Module.FS.unlink({3}); }} catch (e) {{}}
-        Module.FS.writeFile({3}, '');
-        var channel = new BroadcastChannel('canvas-host-events');
-        channel.onmessage = function(event) {{
-            var data = event.data || {{}};
-            if (data.target && data.target !== {4}) return;
-            var line = JSON.stringify(data) + '\n';
-            var size = 0;
-            try {{ size = Module.FS.stat({3}).size; }} catch (e) {{}}
-            if (size + line.length >= {5}) return;
-            try {{
-                Module.FS.writeFile(
-                    {3},
-                    line,
-                    {{ flags: 'a' }}
-                );
-            }} catch (e) {{}}
-        }};
-        globalThis[{2}] = channel;
-        return 1;
-    }} catch (e) {{
-        var message = String(e);
-        globalThis[{0}] = message;
-        try {{ Module.FS.writeFile({1}, message); }} catch (ignored) {{}}
-        return 0;
-    }}
-}})()
+        Module.FS.writeFile({1}, line, {{ flags: 'a' }});
+    }} catch (e) {{}}
+}};
+info.events = channel;
 )JS",
-        detail::js_quote(error_name),
-        detail::js_quote(error_file),
-        detail::js_quote(channel_name),
+        detail::owned_info(m_id, m_owner),
         detail::js_quote(events_file),
         detail::js_quote(m_id),
-        detail::kMaxEventQueueBytes);
+        1024 * 1024);
 
     m_events_offset = 0;
     try
     {
-        run_script(script);
+        run_script(body);
     }
     catch (...)
     {
@@ -314,8 +317,6 @@ void Canvas::start_events()
     }
     m_events_path = events_file;
 }
-
-bool Canvas::poll_event(std::string& line) { return poll_event(line, std::string::npos); }
 
 bool Canvas::poll_event(std::string& line, std::size_t max_size)
 {
@@ -342,7 +343,7 @@ bool Canvas::poll_event(std::string& line, std::size_t max_size)
     {
         if (end > 0)
         {
-            detail::write_file(m_events_path, {});
+            std::filesystem::resize_file(m_events_path, 0);
         }
         m_events_offset = 0;
         return false;
@@ -358,7 +359,7 @@ bool Canvas::poll_event(std::string& line, std::size_t max_size)
     }
     if (max_size != std::string::npos && candidate.size() + 1 > max_size)
     {
-        throw std::runtime_error(std::string(detail::kEventTooLargeError));
+        throw std::runtime_error("canvas-host: event buffer is too small");
     }
 
     line = std::move(candidate);
@@ -366,7 +367,7 @@ bool Canvas::poll_event(std::string& line, std::size_t max_size)
 
     if (m_events_offset >= static_cast<std::size_t>(end))
     {
-        detail::write_file(m_events_path, {});
+        std::filesystem::resize_file(m_events_path, 0);
         m_events_offset = 0;
     }
     return true;
@@ -386,115 +387,108 @@ bool Canvas::poll_event(nl::json& event)
     }
     catch (const std::exception& error)
     {
-        throw std::runtime_error(
-            std::format("{}{}", detail::kInvalidEventJsonPrefix, error.what()));
+        throw std::runtime_error(std::format("canvas-host: invalid event JSON: {}", error.what()));
     }
 }
 
 void Canvas::send(const nl::json& message) const
 {
-    if (m_id.empty())
-    {
-        throw std::runtime_error(std::string(detail::kNotAttachedError));
-    }
+    require_live();
     if (!message.is_object())
     {
-        throw std::runtime_error(std::string(detail::kMessageObjectError));
+        throw std::runtime_error("canvas-host: control message must be a JSON object");
     }
     nl::json copy = message;
     if (!copy.contains("target"))
     {
         copy["target"] = m_id;
     }
-    const std::string error_name = detail::error_global(m_id);
-    const std::string error_file = detail::error_path(m_id);
-    const std::string script = std::format(
-        R"JS((function() {{
-    try {{
-        if (!globalThis.__canvas_host_control) {{
-            globalThis.__canvas_host_control = new BroadcastChannel('canvas-host-control');
-        }}
-        globalThis.__canvas_host_control.postMessage({0});
-        return 1;
-    }} catch (e) {{
-        var message = String(e);
-        globalThis[{1}] = message;
-        try {{ Module.FS.writeFile({2}, message); }} catch (ignored) {{}}
-        return 0;
-    }}
-}})()
+    run_script(std::format(
+        R"JS(if (!globalThis.__canvas_host_control) {{
+    globalThis.__canvas_host_control = new BroadcastChannel('canvas-host-control');
+}}
+globalThis.__canvas_host_control.postMessage({});
 )JS",
-        detail::json_for_script(copy),
-        detail::js_quote(error_name),
-        detail::js_quote(error_file));
-    run_script(script);
+        detail::json_for_script(copy)));
 }
 
 void Canvas::start_frame_loop(std::function<bool()> frame)
 {
-    if (m_id.empty())
-    {
-        throw std::runtime_error("canvas-host: start_frame_loop() needs an attached canvas");
-    }
+    require_live();
     if (!frame)
     {
         throw std::runtime_error("canvas-host: start_frame_loop() needs a callback");
     }
 
     stop_frame_loop();
-    m_frame = std::move(frame);
+    m_frame_loop = new FrameLoop{std::move(frame), this};
 
     // emscripten_request_animation_frame_loop resolves its callback through
     // getWasmTableEntry, which indexes the main module's table. This function
     // lives in the main module, so the pointer is already a valid index there.
-    emscripten_request_animation_frame_loop(&Canvas::frame_tick, this);
+    emscripten_request_animation_frame_loop(&Canvas::frame_tick, m_frame_loop);
 }
 
 void Canvas::stop_frame_loop()
 {
-    // Dropping the callback is what stops the loop: frame_tick returns false on
-    // its next frame. The browser offers no handle for this loop variant.
-    m_frame = nullptr;
+    // Detaching the owner is what stops the loop: frame_tick deletes the state
+    // on its next frame. The browser offers no handle for this loop variant.
+    if (m_frame_loop)
+    {
+        m_frame_loop->owner = nullptr;
+        m_frame_loop = nullptr;
+    }
 }
 
 bool Canvas::frame_tick(double, void* user)
 {
-    auto* canvas = static_cast<Canvas*>(user);
-    if (!canvas)
-    {
-        return false;
-    }
-    if (!canvas->m_frame)
+    auto* loop = static_cast<FrameLoop*>(user);
+    if (!loop)
     {
         return false;
     }
 
     bool keep_running = false;
-    try
+    if (loop->owner)
     {
-        keep_running = canvas->m_frame();
-    }
-    catch (...)
-    {
-        if (std::ostream* stream = canvas->log_stream())
+        try
         {
-            try
-            {
-                *stream << "canvas-host: frame callback threw" << std::endl;
-            }
-            catch (...)
-            {
-                // A failing diagnostic stream must not restart the loop.
-            }
+            keep_running = loop->frame();
         }
-        keep_running = false;
+        catch (...)
+        {
+            if (loop->owner)
+            {
+                detail::log(loop->owner->m_log_stream, "canvas-host: frame callback threw");
+            }
+            keep_running = false;
+        }
     }
 
-    if (!keep_running)
+    if (keep_running && loop->owner)
     {
-        canvas->m_frame = nullptr;
+        return true;
     }
-    return keep_running;
+    if (loop->owner)
+    {
+        loop->owner->m_frame_loop = nullptr;
+    }
+    // The callback may have stopped or destroyed its own Canvas, so the state is
+    // deleted here and nowhere else.
+    delete loop;
+    return false;
+}
+
+void Canvas::require_live() const
+{
+    if (m_id.empty())
+    {
+        throw std::runtime_error("canvas-host: canvas is not attached");
+    }
+    if (m_stopped)
+    {
+        throw std::runtime_error("canvas-host: canvas is stopped");
+    }
 }
 
 void Canvas::stop()
@@ -506,39 +500,23 @@ void Canvas::stop()
         return;
     }
 
-    try
-    {
-        send(nl::json{{"type", "stop"}});
-    }
-    catch (const std::exception& error)
-    {
-        if (std::ostream* stream = m_log_stream)
-        {
-            try
-            {
-                *stream << error.what() << std::endl;
-            }
-            catch (...)
-            {
-                // Cleanup must not fail because the diagnostic stream failed.
-            }
-        }
-    }
-
-    const std::string channel_name = std::string(detail::kEventChannelPrefix) + m_id;
-    const std::string status_name = std::string(detail::kStatusChannelPrefix) + m_id;
-    const std::string error_name = detail::error_global(m_id);
-    const std::string ready_name = detail::ready_global(m_id);
     const std::string events_file =
         m_events_path.empty() ? detail::events_path(m_id) : m_events_path;
-    const std::string error_file = detail::error_path(m_id);
+    const std::string stop =
+        detail::json_for_script(nl::json{{"type", "stop"}, {"target", m_id}, {"owner", m_owner}});
 
-    const std::string script = std::format(
-        R"JS((function() {{
-    var canvas = globalThis[{9}];
+    emscripten_run_script(std::format(
+                              R"JS((function(info) {{
+    if (!info) return;
+    var control = globalThis.__canvas_host_control
+        || new BroadcastChannel('canvas-host-control');
+    control.postMessage({0});
+    control.close();
+    delete globalThis.__canvas_host_control;
+    var canvas = globalThis[{1}];
     if (canvas && Module.GL && Module.GL.offscreenCanvases) {{
-        if (Module.GL.offscreenCanvases[{10}] === canvas) {{
-            delete Module.GL.offscreenCanvases[{10}];
+        if (Module.GL.offscreenCanvases[{2}] === canvas) {{
+            delete Module.GL.offscreenCanvases[{2}];
         }}
         if (Module.GL.offscreenCanvases['canvas'] === canvas) {{
             delete Module.GL.offscreenCanvases['canvas'];
@@ -547,60 +525,43 @@ void Canvas::stop()
     if (canvas && Module.canvas === canvas) {{
         Module.canvas = null;
     }}
-    if (globalThis[{0}]) {{
-        globalThis[{0}].close();
-        delete globalThis[{0}];
-    }}
-    if (globalThis[{1}]) {{
-        globalThis[{1}].close();
-        delete globalThis[{1}];
-    }}
-    if (globalThis.__canvas_host_control) {{
-        globalThis.__canvas_host_control.close();
-        delete globalThis.__canvas_host_control;
-    }}
-    delete globalThis[{2}];
+    if (info.status) info.status.close();
+    if (info.events) info.events.close();
     delete globalThis[{3}];
-    delete globalThis[{4}];
-    delete globalThis[{5}];
-    delete globalThis[{6}];
-    delete globalThis[{9}];
-    try {{ Module.FS.unlink({7}); }} catch (e) {{}}
-    try {{ Module.FS.unlink({8}); }} catch (e) {{}}
-}})()
+    if ({1}) delete globalThis[{1}];
+    try {{ Module.FS.unlink({4}); }} catch (e) {{}}
+}})({5})
 )JS",
-        detail::js_quote(channel_name),
-        detail::js_quote(status_name),
-        detail::js_quote(ready_name),
-        detail::js_quote(error_name),
-        detail::js_quote(detail::info_global(m_id, "pixel_width")),
-        detail::js_quote(detail::info_global(m_id, "pixel_height")),
-        detail::js_quote(detail::info_global(m_id, "dpr")),
-        detail::js_quote(events_file),
-        detail::js_quote(error_file),
-        detail::js_quote(m_global_name),
-        detail::js_quote(m_id));
+                              stop,
+                              detail::js_quote(m_global_name),
+                              detail::js_quote(m_id),
+                              detail::js_quote(detail::info_global(m_id)),
+                              detail::js_quote(events_file),
+                              detail::owned_info(m_id, m_owner))
+                              .c_str());
 
-    emscripten_run_script(script.c_str());
     m_events_path.clear();
     m_events_offset = 0;
     m_stopped = true;
 }
 
-int Canvas::pixel_dimension(std::string_view member, std::string_view info, int fallback) const
+int Canvas::pixel_dimension(std::string_view member, int fallback) const
 {
     if (m_mode == Mode::WorkerOffscreen)
     {
-        const std::string expression = std::format(
-            "(globalThis[{}] || {{}}).{} || 0", detail::js_quote(m_global_name), member);
-        const int value = emscripten_run_script_int(expression.c_str());
+        const int value = emscripten_run_script_int(
+            std::format("(globalThis[{}] || {{}}).{} || 0", detail::js_quote(m_global_name), member)
+                .c_str());
         if (value > 0)
         {
             return value;
         }
     }
     const int value = emscripten_run_script_int(
-        std::format("globalThis[{}] || 0", detail::js_quote(detail::info_global(m_id, info)))
+        std::format("(function(i) {{ return i && i.{} ? i.{} : 0; }})({})",
+                    member,
+                    member,
+                    detail::owned_info(m_id, m_owner))
             .c_str());
     return value > 0 ? value : fallback;
 }

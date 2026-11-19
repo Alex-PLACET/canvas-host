@@ -40,6 +40,8 @@ namespace CanvasHostRuntime {
         readonly appGlobal?: string;
         /** Extra options passed to the application factory. */
         readonly options?: Readonly<Record<string, unknown>>;
+        /** Kernel Canvas token; stop messages carrying a different owner are ignored. */
+        readonly owner?: string;
     }
 
     export interface CanvasHostInstance {
@@ -53,12 +55,14 @@ namespace CanvasHostRuntime {
         pixelHeight: number;
         /** Backing-store device pixel ratio. */
         dpr: number;
-        /** Whether the backing store follows devicePixelRatio. */
-        readonly hidpi: boolean;
         /** Worker global name for worker mode. */
         readonly globalName?: string;
         /** Hosting mode. */
         readonly mode: Mode;
+        /** Kernel Canvas token; stop messages carrying a different owner are ignored. */
+        readonly owner?: string;
+        /** Main mode: start/onStart finished and queued messages drained. */
+        started: boolean;
         /** Main-thread application object. */
         app: MainApp | null;
         /** Global that receives the application object. */

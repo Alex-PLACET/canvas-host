@@ -223,6 +223,18 @@ test("worker attach stores the canvas and normalizes pointer events", async () =
         globalThis[name] = value;
     };
 
+    const status = new BroadcastChannel("canvas-host-status");
+    const readyPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("ready was not posted")), 2000);
+        status.onmessage = event => {
+            if (event.data?.target === id && event.data?.type === "ready") {
+                clearTimeout(timer);
+                resolve(event.data);
+            }
+        };
+        status.start?.();
+    });
+
     const events = new BroadcastChannel("canvas-host-events");
     const eventPromise = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("event was not posted")), 2000);
@@ -244,12 +256,16 @@ test("worker attach stores the canvas and normalizes pointer events", async () =
         statusText: "Worker ready"
     });
 
+    const ready = await readyPromise;
+    assert.equal(ready.width, 200);
+    assert.equal(ready.height, 100);
+    assert.equal(ready.dpr, 2);
+    status.close();
+
     assert.equal(stored.name, "__test_worker_canvas");
     assert.equal(stored.value.width, 200);
     assert.equal(stored.value.height, 100);
     assert.equal(globalThis.__test_worker_canvas, stored.value);
-    assert.equal(globalThis[`__canvas_host_pixel_width_${id}`], 200);
-    assert.equal(globalThis[`__canvas_host_pixel_height_${id}`], 100);
     assert.equal(statusText(id), "Worker ready");
 
     canvas.dispatchEvent(pointerEvent("pointerdown", {
@@ -667,10 +683,24 @@ test("canvas metrics update input normalization after transfer", async () => {
         factory: "__test_factory"
     });
 
+    const status = new BroadcastChannel("canvas-host-status");
+    const metricsPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("metrics were not posted")), 2000);
+        status.onmessage = event => {
+            if (event.data?.target === id && event.data?.type === "metrics") {
+                clearTimeout(timer);
+                resolve(event.data);
+            }
+        };
+        status.start?.();
+    });
+
     CanvasHost.setCanvasMetrics(id, 300, 200, 3);
-    assert.equal(globalThis[`__canvas_host_pixel_width_${id}`], 300);
-    assert.equal(globalThis[`__canvas_host_pixel_height_${id}`], 200);
-    assert.equal(globalThis[`__canvas_host_dpr_${id}`], 3);
+    const metrics = await metricsPromise;
+    assert.equal(metrics.width, 300);
+    assert.equal(metrics.height, 200);
+    assert.equal(metrics.dpr, 3);
+    status.close();
 
     const channel = new MessageChannel();
     CanvasHost.setEventPort(id, channel.port1);
@@ -698,4 +728,193 @@ test("canvas metrics update input normalization after transfer", async () => {
     CanvasHost.stop(id);
     await waitFor(() => CanvasHost.get(id) === undefined);
     channel.port2.close();
+});
+
+test("stop messages from a superseded kernel canvas are ignored", async () => {
+    const id = "owner-stop";
+    addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        owner: "new-owner"
+    });
+
+    const control = new BroadcastChannel("canvas-host-control");
+    control.postMessage({ target: id, type: "stop", owner: "old-owner" });
+    await delay(20);
+    assert.ok(CanvasHost.get(id));
+
+    control.postMessage({ target: id, type: "stop", owner: "new-owner" });
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    control.close();
+});
+
+test("main control messages wait until start finishes", async () => {
+    const id = "control-start";
+    addCanvas(id);
+    let releaseStart;
+    const messages = [];
+
+    globalThis.__test_factory = () => ({
+        start() {
+            return new Promise(resolve => {
+                releaseStart = resolve;
+            });
+        },
+        handleCanvasMessage(message) {
+            messages.push(message.type);
+        }
+    });
+
+    const attaching = CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        start: "start"
+    });
+
+    await waitFor(() => typeof releaseStart === "function");
+    CanvasHost.send(id, { type: "during-start" });
+    await delay(20);
+    assert.deepEqual(messages, []);
+
+    releaseStart();
+    await attaching;
+    await waitFor(() => messages.length === 1);
+    assert.deepEqual(messages, ["during-start"]);
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+});
+
+test("replacing a pending attach cancels it without reporting an error", async () => {
+    await withSilencedErrors(async () => {
+        const id = "replace-pending";
+        addCanvas(id);
+        const errors = [];
+        const status = new BroadcastChannel("canvas-host-status");
+        status.onmessage = event => {
+            if (event.data?.target === id && event.data?.type === "error") {
+                errors.push(event.data);
+            }
+        };
+        status.start?.();
+
+        let resolveFirst;
+        globalThis.__test_factory_pending = () => new Promise(resolve => {
+            resolveFirst = resolve;
+        });
+        globalThis.__test_factory = () => ({});
+
+        const first = CanvasHost.attach({
+            mode: "main",
+            id,
+            width: 100,
+            height: 50,
+            factory: "__test_factory_pending",
+            appGlobal: "__test_pending_a"
+        });
+
+        await waitFor(() => typeof resolveFirst === "function");
+        await CanvasHost.attach({
+            mode: "main",
+            id,
+            width: 100,
+            height: 50,
+            factory: "__test_factory",
+            appGlobal: "__test_pending_b",
+            statusText: "Second ready"
+        });
+
+        resolveFirst({});
+        await assert.rejects(first, /cancelled/);
+        await delay(20);
+        assert.deepEqual(errors, []);
+        assert.equal(statusText(id), "Second ready");
+
+        status.close();
+        CanvasHost.stop(id);
+        await waitFor(() => CanvasHost.get(id) === undefined);
+    });
+});
+
+test("CanvasHost.send always targets the named canvas", async () => {
+    const id = "send-target";
+    addCanvas(id);
+    const messages = [];
+    globalThis.__test_factory = () => ({
+        handleCanvasMessage(message) {
+            messages.push(message);
+        }
+    });
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    CanvasHost.send(id, { type: "x", target: "other" });
+    await waitFor(() => messages.length === 1);
+    assert.equal(messages[0].target, id);
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+});
+
+test("concurrent attaches with one id keep a single instance", async () => {
+    const id = "concurrent";
+    const canvas = addCanvas(id);
+    let stops = 0;
+
+    globalThis.__test_factory_slowstop = () => ({
+        stop: () => delay(10).then(() => {
+            stops += 1;
+        })
+    });
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory_slowstop"
+    });
+
+    const a = CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        appGlobal: "__test_conc_a"
+    });
+    const b = CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        appGlobal: "__test_conc_b"
+    });
+
+    // Attach the rejection handler before awaiting, so A's rejection is never
+    // an unhandled one while B is still attaching.
+    const aRejected = assert.rejects(a, /cancelled/);
+    await b;
+    await aRejected;
+    assert.equal(CanvasHost.list().filter(x => x === id).length, 1);
+    assert.equal((canvas.listeners.get("pointerdown") ?? []).length, 1);
+    assert.equal(stops, 1);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
 });

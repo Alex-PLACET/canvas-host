@@ -55,7 +55,6 @@ typedef struct canvas_host_worker_config
     const char* canvas_id;   /**< Optional canvas ID; generated when NULL or empty. */
     const char* global_name; /**< Optional worker global that receives the OffscreenCanvas. */
     const char* status_text; /**< Optional text shown below the canvas. */
-    const char* js_path;     /**< Optional external runtime URL; NULL uses the embedded runtime. */
     int hidden;              /**< Non-zero to skip displaying the canvas HTML. */
 } canvas_host_worker_config;
 
@@ -84,7 +83,6 @@ typedef struct canvas_host_main_config
     const char* app_global;   /**< Optional global that receives the application object. */
     const char* options_json; /**< Optional JSON object merged into the factory options. */
     const char* status_text;  /**< Optional text shown below the canvas. */
-    const char* js_path;      /**< Optional external runtime URL; NULL uses the embedded runtime. */
     int hidden;               /**< Non-zero to skip displaying the canvas HTML. */
 } canvas_host_main_config;
 
@@ -247,8 +245,8 @@ const char* canvas_host_error(const canvas_host_canvas* canvas);
  * for this canvas, and is never NULL.
  *
  * @param canvas Canvas handle.
- * @return A selector such as "#canvas-1234-1", or an empty string when the
- *         canvas has no ID yet.
+ * @return A selector such as "#canvas-0123456789abcdef", or an empty string
+ *         when the canvas has no ID yet.
  */
 const char* canvas_host_selector(const canvas_host_canvas* canvas);
 
@@ -268,9 +266,7 @@ const char* canvas_host_selector(const canvas_host_canvas* canvas);
  * @param user Opaque pointer passed to the callback.
  * @return 1 on success, 0 on failure.
  */
-int canvas_host_start_frame_loop(canvas_host_canvas* canvas,
-                                 int (*frame)(void* user),
-                                 void* user);
+int canvas_host_start_frame_loop(canvas_host_canvas* canvas, int (*frame)(void* user), void* user);
 
 /**
  * @brief Stop the loop started by canvas_host_start_frame_loop().

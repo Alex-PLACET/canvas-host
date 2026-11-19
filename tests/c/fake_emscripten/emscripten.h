@@ -9,7 +9,6 @@ extern "C"
 {
 #endif
 
-double emscripten_get_now(void);
 void emscripten_run_script(const char* script);
 int emscripten_run_script_int(const char* script);
 char* emscripten_run_script_string(const char* script);

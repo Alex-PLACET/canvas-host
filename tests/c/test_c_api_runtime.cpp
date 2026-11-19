@@ -55,8 +55,8 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
     REQUIRE(contains(html, "aria-live=\"polite\""));
     REQUIRE(contains(html, "aria-label=\"Interactive canvas\""));
     REQUIRE_FALSE(contains(html, "outline:none"));
-    REQUIRE_FALSE(contains(html, "script.src = '"));
-    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_c-worker"));
+    REQUIRE_FALSE(contains(html, "pxpx"));
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-worker"));
     REQUIRE(std::strcmp(canvas_host_id(canvas), "c-worker") == 0);
     REQUIRE(std::strcmp(canvas_host_global_name(canvas), "__canvas_host_canvas_c-worker") == 0);
     REQUIRE(canvas_host_width(canvas) == 800);
@@ -85,11 +85,9 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
     REQUIRE(canvas_host_register_canvas(canvas));
     REQUIRE(contains(test_last_script(), "Module.GL.offscreenCanvases"));
     REQUIRE(contains(test_last_script(), "c-worker"));
-    REQUIRE(contains(test_last_script(), "/tmp/canvas-host-error-c-worker"));
 
     REQUIRE(canvas_host_start_events(canvas));
     REQUIRE(contains(test_last_script(), "canvas-host-events"));
-    REQUIRE(contains(test_last_script(), "/tmp/canvas-host-error-c-worker"));
     REQUIRE(contains(test_last_script(), "flags: 'a'"));
     REQUIRE(contains(test_last_script(), "Module.FS.stat"));
     REQUIRE(contains(test_last_script(), "1048576"));
@@ -140,11 +138,8 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
 
     test_reset();
     canvas_host_stop(canvas);
-    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_c-worker"));
-    REQUIRE(contains(test_last_script(), "__canvas_host_ready_c-worker"));
-    REQUIRE(contains(test_last_script(), "__canvas_host_error_c-worker"));
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-worker"));
     REQUIRE(contains(test_last_script(), "/tmp/canvas-host-events-c-worker"));
-    REQUIRE(contains(test_last_script(), "/tmp/canvas-host-error-c-worker"));
 
     file = std::fopen(path.c_str(), "wb");
     REQUIRE(file != nullptr);
@@ -188,14 +183,10 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
     REQUIRE(canvas_host_pixel_width(main_canvas) == 900);
 
     test_script_int_result = 1;
-    path = std::format("/tmp/canvas-host-error-{}", canvas_host_id(main_canvas));
-    file = std::fopen(path.c_str(), "wb");
-    REQUIRE(file != nullptr);
-    std::fputs("deliberate error", file);
-    std::fclose(file);
+    test_script_string_result = "deliberate error";
     REQUIRE(canvas_host_has_error(main_canvas));
     REQUIRE(std::strcmp(canvas_host_error(main_canvas), "canvas-host: deliberate error") == 0);
-    std::remove(path.c_str());
+    test_script_string_result = "";
 
     canvas_host_destroy(main_canvas);
 }
@@ -239,7 +230,7 @@ TEST_CASE("C API can attach without displaying the canvas", "[canvas_host]")
     canvas_host_canvas* canvas = canvas_host_attach_worker(&worker);
     REQUIRE(canvas != nullptr);
     REQUIRE(std::string(test_last_html()).empty());
-    REQUIRE(contains(test_last_script(), "__canvas_host_status_channel_c-hidden"));
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-hidden"));
     canvas_host_destroy(canvas);
 }
 
@@ -254,4 +245,19 @@ TEST_CASE("C API rejects invalid canvas dimensions", "[canvas_host]")
     worker.height = -1;
     REQUIRE(canvas_host_attach_worker(&worker) == nullptr);
     REQUIRE(contains(canvas_host_last_error(), "height"));
+}
+
+TEST_CASE("C API removes the status listener when display fails", "[canvas_host]")
+{
+    canvas_host_worker_config worker = canvas_host_worker_config_default();
+    worker.canvas_id = "c-display-fail";
+
+    test_reset();
+    test_display_should_fail = 1;
+    canvas_host_canvas* canvas = canvas_host_attach_worker(&worker);
+    test_display_should_fail = 0;
+
+    REQUIRE(canvas == nullptr);
+    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-display-fail"));
+    REQUIRE(contains(test_last_script(), "delete globalThis"));
 }

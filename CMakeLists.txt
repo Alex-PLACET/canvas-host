@@ -1,6 +1,6 @@
 # canvas-host: build, test, and install the C ABI, C++ headers, and browser runtime.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(CANVAS_HOST_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CANVAS_HOST_VERSION_FILE}")
@@ -24,28 +24,13 @@ configure_file(
     @ONLY
 )
 
-if(EMSCRIPTEN)
-    set(CANVAS_HOST_BUILD_C_API_DEFAULT ON)
-else()
-    set(CANVAS_HOST_BUILD_C_API_DEFAULT OFF)
-endif()
-
-option(CANVAS_HOST_BUILD_C_API
-    "Build the C17 C ABI library"
-    ${CANVAS_HOST_BUILD_C_API_DEFAULT}
-)
+option(CANVAS_HOST_BUILD_C_API "Build the C17 C ABI library" ${EMSCRIPTEN})
 option(CANVAS_HOST_BUILD_JS
     "Build and install the TypeScript browser runtime"
     ${CANVAS_HOST_BUILD_C_API}
 )
 
-# Minify the embedded browser runtime: OFF, auto, terser, or esbuild.
-set(CANVAS_HOST_MINIFIER "auto" CACHE STRING
-    "JavaScript minifier: OFF, auto, terser, or esbuild"
-)
-set_property(CACHE CANVAS_HOST_MINIFIER PROPERTY STRINGS
-    OFF auto terser esbuild
-)
+option(CANVAS_HOST_MINIFY "Minify the embedded browser runtime with esbuild" ON)
 
 set(CANVAS_HOST_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${CANVAS_HOST_GENERATED_DIR}")
@@ -77,7 +62,7 @@ if(CANVAS_HOST_BUILD_JS)
     canvas_host_build_runtime(
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CANVAS_HOST_GENERATED_DIR}"
-        "${CANVAS_HOST_MINIFIER}"
+        "${CANVAS_HOST_MINIFY}"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/canvas_host_js.hpp.in"
     )
 else()
@@ -165,17 +150,6 @@ install(FILES "${CANVAS_HOST_GENERATED_INCLUDE_DIR}/canvas_host/version.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/canvas_host
 )
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/canvas-host)
-
-if(CANVAS_HOST_BUILD_JS)
-    install(FILES "${CANVAS_HOST_COMPILED_JS}"
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/canvas-host
-    )
-    if(NOT CANVAS_HOST_RUNTIME_JS STREQUAL CANVAS_HOST_COMPILED_JS)
-        install(FILES "${CANVAS_HOST_RUNTIME_JS}"
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/canvas-host
-        )
-    endif()
-endif()
 
 install(EXPORT canvas-host-targets
     FILE canvas-host-targets.cmake

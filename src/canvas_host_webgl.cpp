@@ -5,35 +5,12 @@
 
 #include <canvas_host/canvas_host.hpp>
 
-#include <emscripten/html5.h>
+#include "canvas_host_detail.hpp"
 
-#include <ostream>
+#include <emscripten/html5.h>
 
 namespace canvas_host
 {
-
-namespace
-{
-
-constexpr int kWebGL2MajorVersion = 2;
-constexpr int kWebGL2MinorVersion = 0;
-
-void log_message(const Canvas& canvas, const char* message)
-{
-    if (std::ostream* stream = canvas.log_stream())
-    {
-        try
-        {
-            *stream << message << std::endl;
-        }
-        catch (...)
-        {
-            // Diagnostics must never change the outcome of the WebGL call.
-        }
-    }
-}
-
-} // namespace
 
 int create_webgl2_context(const Canvas& canvas,
                           bool alpha,
@@ -52,14 +29,14 @@ int create_webgl2_context(const Canvas& canvas,
     attributes.antialias = antialias;
     attributes.premultipliedAlpha = false;
     attributes.preserveDrawingBuffer = preserve_drawing_buffer;
-    attributes.majorVersion = kWebGL2MajorVersion;
-    attributes.minorVersion = kWebGL2MinorVersion;
+    attributes.majorVersion = 2;
+    attributes.minorVersion = 0;
 
     const EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context =
         emscripten_webgl_create_context("#canvas", &attributes);
     if (context == 0)
     {
-        log_message(canvas,
+        detail::log(canvas.log_stream(),
                     "canvas-host: WebGL2 context creation failed; "
                     "the kernel must export Module.GL and support OffscreenCanvas");
         return 0;
@@ -68,7 +45,7 @@ int create_webgl2_context(const Canvas& canvas,
     if (emscripten_webgl_make_context_current(context) != EMSCRIPTEN_RESULT_SUCCESS)
     {
         emscripten_webgl_destroy_context(context);
-        log_message(canvas, "canvas-host: could not make the WebGL2 context current");
+        detail::log(canvas.log_stream(), "canvas-host: could not make the WebGL2 context current");
         return 0;
     }
 

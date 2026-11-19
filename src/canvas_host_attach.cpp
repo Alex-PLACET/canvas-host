@@ -16,25 +16,33 @@ namespace canvas_host
 namespace
 {
 
-void display_canvas(const CanvasConfig& config, const nl::json& data)
+void display_canvas(const CanvasConfig& config, std::string_view owner, const nl::json& data)
 {
     const std::string html = detail::canvas_html(config.canvas_id, config.width, config.height) +
                              detail::status_html(config.canvas_id, config.status_text) +
-                             detail::bootstrap_script(data, config.canvas_id, config.js_path);
+                             detail::bootstrap_script(data);
 
     // Install the status listener before emitting HTML so the browser cannot
     // post ready/error messages before the worker is listening.
-    detail::install_status_listener(config.canvas_id);
-    if (!config.display)
+    detail::install_status_listener(config.canvas_id, owner);
+    try
     {
-        return;
+        if (!config.display)
+        {
+            return;
+        }
+        if (config.display_hook)
+        {
+            config.display_hook(html);
+            return;
+        }
+        detail::display_html(html);
     }
-    if (config.display_hook)
+    catch (...)
     {
-        config.display_hook(html);
-        return;
+        detail::remove_status_listener(config.canvas_id, owner);
+        throw;
     }
-    detail::display_html(html);
 }
 
 } // namespace
@@ -45,13 +53,15 @@ Canvas attach_worker(WorkerConfig config)
 
     if (config.canvas_id.empty())
     {
-        config.canvas_id = detail::make_id(detail::kCanvasIdPrefix);
+        config.canvas_id = detail::make_id("canvas");
     }
     if (config.global_name.empty())
     {
-        config.global_name = std::string(detail::kCanvasGlobalPrefix) + config.canvas_id;
+        config.global_name = std::string("__canvas_host_canvas_") + config.canvas_id;
     }
     detail::validate_global_name(config.global_name, "global_name");
+
+    const std::string owner = detail::make_id("owner");
 
     nl::json data;
     data["mode"] = "worker";
@@ -61,10 +71,12 @@ Canvas attach_worker(WorkerConfig config)
     data["height"] = config.height;
     data["hidpi"] = config.hidpi;
     data["statusText"] = config.status_text;
+    data["owner"] = owner;
 
-    display_canvas(config, data);
+    display_canvas(config, owner, data);
     return Canvas(Canvas::Mode::WorkerOffscreen,
                   config.canvas_id,
+                  owner,
                   config.global_name,
                   config.width,
                   config.height,
@@ -77,15 +89,16 @@ Canvas attach_main(MainConfig config)
     detail::validate_canvas_dimensions(config);
     if (config.factory.empty())
     {
-        throw std::runtime_error(std::string(detail::kMissingFactoryError));
+        throw std::runtime_error("canvas-host: main-thread mode requires a factory name");
     }
     if (!config.options.is_object())
     {
-        throw std::runtime_error(std::string(detail::kInvalidOptionsError));
+        throw std::runtime_error("canvas-host: options must be a JSON object");
     }
     if (config.start_args.size() != config.start_arg_types.size())
     {
-        throw std::runtime_error(std::string(detail::kStartArgsMismatchError));
+        throw std::runtime_error(
+            "canvas-host: start_args and start_arg_types must have the same length");
     }
     if (config.app_global.empty())
     {
@@ -103,8 +116,10 @@ Canvas attach_main(MainConfig config)
 
     if (config.canvas_id.empty())
     {
-        config.canvas_id = detail::make_id(detail::kCanvasAppIdPrefix);
+        config.canvas_id = detail::make_id("canvas-app");
     }
+
+    const std::string owner = detail::make_id("owner");
 
     nl::json data;
     data["mode"] = "main";
@@ -123,10 +138,12 @@ Canvas attach_main(MainConfig config)
     data["options"] = config.options;
     data["statusText"] = config.status_text;
     data["hidpi"] = config.hidpi;
+    data["owner"] = owner;
 
-    display_canvas(config, data);
+    display_canvas(config, owner, data);
     return Canvas(Canvas::Mode::MainThreadApp,
                   config.canvas_id,
+                  owner,
                   {},
                   config.width,
                   config.height,

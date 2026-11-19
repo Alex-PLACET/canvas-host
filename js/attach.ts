@@ -3,12 +3,24 @@
  */
 
 namespace CanvasHostRuntime {
+    /**
+     * Per-id attach attempt numbers. A newer attach wins by start order, so an
+     * older still-running attach gives up instead of registering a stale canvas.
+     */
+    const attempts = new Map<string, number>();
+
+    function ensureLatest(id: string, attempt: number): void {
+        if (attempts.get(id) !== attempt) {
+            throw new Error("canvas-host: attach cancelled");
+        }
+    }
+
     function validateConfig(config: CanvasHostConfig): void {
         const { id } = config;
         if (typeof id !== "string" || id.length === 0) {
             throw new Error("canvas-host: canvas id must not be empty");
         }
-        if (config.mode !== MODE_WORKER && config.mode !== MODE_MAIN) {
+        if (config.mode !== "worker" && config.mode !== "main") {
             throw new Error(`unknown canvas-host mode: ${config.mode}`);
         }
         validateDimension(config.width, "width");
@@ -16,7 +28,7 @@ namespace CanvasHostRuntime {
         if (config.options !== undefined && !isRecord(config.options)) {
             throw new Error("canvas-host: options must be an object");
         }
-        if (config.mode === MODE_WORKER && !config.globalName) {
+        if (config.mode === "worker" && !config.globalName) {
             throw new Error("canvas-host: worker mode requires a globalName");
         }
         if (config.globalName) {
@@ -25,7 +37,7 @@ namespace CanvasHostRuntime {
         if (config.appGlobal) {
             validateGlobalName(config.appGlobal, "appGlobal");
         }
-        if (config.mode === MODE_MAIN && !config.factory) {
+        if (config.mode === "main" && !config.factory) {
             throw new Error("canvas-host: main-thread mode requires a factory name");
         }
         if (config.factory) {
@@ -63,7 +75,7 @@ namespace CanvasHostRuntime {
         const { id, canvas } = instance;
         ensureOpen(instance);
         const globalName = config.globalName!;
-        const storeAsGlobal = root[STORE_AS_GLOBAL] as Root["storeAsGlobal"];
+        const storeAsGlobal = root.storeAsGlobal;
         if (typeof storeAsGlobal !== "function") {
             throw new Error(
                 "worker mode requires globalThis.storeAsGlobal; " +
@@ -82,7 +94,7 @@ namespace CanvasHostRuntime {
         ensureOpen(instance);
         markReady(instance, pixelWidth, pixelHeight, dpr,
                   config.statusText || "Canvas transferred to the kernel worker");
-        return { id, mode: MODE_WORKER };
+        return { id, mode: "worker" };
     }
 
     async function attachMain(
@@ -156,9 +168,10 @@ namespace CanvasHostRuntime {
         }
 
         ensureOpen(instance);
+        instance.started = true;
         markReady(instance, pixelWidth, pixelHeight, dpr,
                   config.statusText || "Application running");
-        return { id, mode: MODE_MAIN };
+        return { id, mode: "main" };
     }
 
     export async function attach(config: CanvasHostConfig): Promise<CanvasHostHandle> {
@@ -169,10 +182,12 @@ namespace CanvasHostRuntime {
             throw new Error(`canvas element not found: ${id}`);
         }
         const canvas = element as HTMLCanvasElement;
+        const attempt = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, attempt);
 
         const dpr = config.hidpi === false
-            ? DEFAULT_DEVICE_PIXEL_RATIO
-            : (root.devicePixelRatio || DEFAULT_DEVICE_PIXEL_RATIO);
+            ? 1
+            : (root.devicePixelRatio || 1);
         const { width, height } = config;
         const pixelWidth = Math.round(width * dpr);
         const pixelHeight = Math.round(height * dpr);
@@ -184,66 +199,76 @@ namespace CanvasHostRuntime {
         });
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
-        canvas.tabIndex = CANVAS_TAB_INDEX;
+        canvas.tabIndex = 0;
 
-        const previous = instances.get(id);
-        if (previous) {
-            try {
-                await previous.app?.stop?.();
-            } catch (error) {
-                setError(previous.id, error);
-            }
-            closeInstance(previous);
-        }
-
-        if (config.mode === MODE_WORKER && config.globalName) {
-            const conflict = [...instances.values()].find(
-                other => other.globalName === config.globalName
-            );
-            if (conflict) {
-                throw new Error(
-                    `canvas-host: globalName already in use: ${config.globalName}`
-                );
-            }
-        }
-
-        const instance: CanvasHostInstance = {
-            id,
-            canvas,
-            pixelWidth,
-            pixelHeight,
-            dpr,
-            hidpi: config.hidpi !== false,
-            globalName: config.globalName,
-            mode: config.mode,
-            app: null,
-            appGlobal: null,
-            controlHandler: null,
-            events: new BroadcastChannel(EVENT_CHANNEL),
-            status: new BroadcastChannel(STATUS_CHANNEL),
-            control: null,
-            pending: [],
-            abort: new AbortController(),
-            closed: false
-        };
-        instances.set(id, instance);
-
-        publishInfo(id, pixelWidth, pixelHeight, dpr);
-        attachInput(instance);
-        setupControl(instance);
-        setStatus(id, config.statusText || "Canvas ready");
-
+        let instance: CanvasHostInstance | undefined;
         try {
-            if (config.mode === MODE_WORKER) {
+            // Closing first claims the instance, so a concurrent attach cannot
+            // stop the same application twice.
+            for (let previous = instances.get(id); previous; previous = instances.get(id)) {
+                ensureLatest(id, attempt);
+                closeInstance(previous);
+                try {
+                    await previous.app?.stop?.();
+                } catch (error) {
+                    reportError(previous.id, error);
+                }
+            }
+            ensureLatest(id, attempt);
+
+            if (config.mode === "worker" && config.globalName) {
+                const conflict = [...instances.values()].find(
+                    other => other.globalName === config.globalName
+                );
+                if (conflict) {
+                    throw new Error(
+                        `canvas-host: globalName already in use: ${config.globalName}`
+                    );
+                }
+            }
+
+            instance = {
+                id,
+                canvas,
+                pixelWidth,
+                pixelHeight,
+                dpr,
+                globalName: config.globalName,
+                mode: config.mode,
+                owner: config.owner,
+                started: false,
+                app: null,
+                appGlobal: null,
+                controlHandler: null,
+                events: new BroadcastChannel(EVENT_CHANNEL),
+                status: new BroadcastChannel(STATUS_CHANNEL),
+                control: null,
+                pending: [],
+                abort: new AbortController(),
+                closed: false
+            };
+            instances.set(id, instance);
+
+            attachInput(instance);
+            setupControl(instance);
+            setStatus(id, config.statusText || "Canvas ready");
+
+            if (config.mode === "worker") {
                 return await attachWorker(instance, config, pixelWidth, pixelHeight, dpr);
             }
             return await attachMain(instance, config, pixelWidth, pixelHeight, dpr);
         } catch (error) {
-            try {
-                await instance.app?.stop?.();
-            } catch (ignored) {}
-            setError(instance.id, error);
-            closeInstance(instance);
+            if (instance) {
+                try {
+                    await instance.app?.stop?.();
+                } catch (ignored) {}
+                if (instance.closed) {
+                    // Stopped or replaced while attaching: not a failure.
+                    throw error;
+                }
+                closeInstance(instance);
+            }
+            reportError(typeof config?.id === "string" ? config.id : "", error);
             throw error;
         }
     }

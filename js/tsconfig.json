@@ -11,13 +11,5 @@
     "types": [],
     "removeComments": false
   },
-  "files": [
-    "types.ts",
-    "constants.ts",
-    "utils.ts",
-    "events.ts",
-    "state.ts",
-    "attach.ts",
-    "main.ts"
-  ]
+  "include": ["*.ts"]
 }

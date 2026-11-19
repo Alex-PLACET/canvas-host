@@ -7,6 +7,8 @@
 
 #include <canvas_host/canvas_host.hpp>
 
+#include "canvas_host_detail.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -39,18 +41,14 @@ namespace
 
 std::string g_last_error;
 
-constexpr std::string_view kErrorPrefix = "canvas-host: ";
+constexpr std::string_view kErrorPrefix = canvas_host::detail::kErrorPrefix;
 constexpr std::string_view kUnknownError = "unknown error";
 constexpr std::string_view kCanvasNullError = "canvas-host: canvas is NULL";
 constexpr std::string_view kWebGL2ContextError = "canvas-host: could not create a WebGL2 context";
 constexpr std::string_view kEventBufferNullError = "canvas-host: event buffer is NULL or empty";
 constexpr std::string_view kJsonNullError = "canvas-host: JSON message is NULL or empty";
-constexpr std::string_view kJsonObjectError = "canvas-host: JSON message must be an object";
 constexpr std::string_view kInvalidStartArgsPrefix = "canvas-host: invalid start_args[";
 constexpr std::string_view kInvalidOptionsPrefix = "canvas-host: invalid options_json: ";
-constexpr std::string_view kStartArgsMismatchError =
-    "canvas-host: start_args and start_arg_types must have the same length";
-constexpr std::string_view kOptionsObjectError = "canvas-host: options_json must be a JSON object";
 constexpr double kDefaultDevicePixelRatio = 1.0;
 
 std::string prefixed_error(std::string_view message)
@@ -71,26 +69,12 @@ void remember_error(std::string_view message)
 
 void remember_canvas_error(canvas_host_canvas* canvas, const std::exception& error)
 {
-    if (canvas)
-    {
-        canvas->error = prefixed_error(error.what());
-    }
-    else
-    {
-        remember_error(error);
-    }
+    canvas->error = prefixed_error(error.what());
 }
 
 void remember_canvas_error(canvas_host_canvas* canvas, std::string_view message)
 {
-    if (canvas)
-    {
-        canvas->error = prefixed_error(message.empty() ? kUnknownError : message);
-    }
-    else
-    {
-        remember_error(message);
-    }
+    canvas->error = prefixed_error(message.empty() ? kUnknownError : message);
 }
 
 void clear_canvas_error(canvas_host_canvas* canvas) { canvas->error.clear(); }
@@ -145,19 +129,10 @@ template <typename Target> void copy_string(Target& target, const char* value)
 template <typename Target, typename Source>
 void copy_canvas_config(Target& target, const Source& source)
 {
-    if (source.width < 0)
-    {
-        throw std::runtime_error("canvas-host: canvas width must be positive");
-    }
-    if (source.height < 0)
-    {
-        throw std::runtime_error("canvas-host: canvas height must be positive");
-    }
-    if (source.width > 0) target.width = source.width;
-    if (source.height > 0) target.height = source.height;
+    if (source.width != 0) target.width = source.width;
+    if (source.height != 0) target.height = source.height;
     copy_string(target.canvas_id, source.canvas_id);
     copy_string(target.status_text, source.status_text);
-    copy_string(target.js_path, source.js_path);
 }
 
 canvas_host::WorkerConfig make_worker_config(const canvas_host_worker_config* config)
@@ -230,15 +205,6 @@ canvas_host::MainConfig make_main_config(const canvas_host_main_config* config)
         {
             throw std::runtime_error(std::format("{}{}", kInvalidOptionsPrefix, error.what()));
         }
-        if (!result.options.is_object())
-        {
-            throw std::runtime_error(std::string(kOptionsObjectError));
-        }
-    }
-
-    if (result.start_arg_types.size() != result.start_args.size())
-    {
-        throw std::runtime_error(std::string(kStartArgsMismatchError));
     }
 
     return result;
@@ -297,22 +263,7 @@ canvas_host_canvas* canvas_host_attach_main(const canvas_host_main_config* confi
     }
 }
 
-void canvas_host_destroy(canvas_host_canvas* canvas)
-{
-    if (!canvas)
-    {
-        return;
-    }
-    try
-    {
-        canvas->canvas.stop();
-    }
-    catch (...)
-    {
-        // Destruction must not propagate cleanup failures.
-    }
-    delete canvas;
-}
+void canvas_host_destroy(canvas_host_canvas* canvas) { delete canvas; }
 
 const char* canvas_host_last_error(void) { return g_last_error.c_str(); }
 
@@ -385,23 +336,20 @@ const char* canvas_host_selector(const canvas_host_canvas* canvas)
     return canvas->selector.c_str();
 }
 
-int canvas_host_start_frame_loop(canvas_host_canvas* canvas,
-                                 int (*frame)(void* user),
-                                 void* user)
+int canvas_host_start_frame_loop(canvas_host_canvas* canvas, int (*frame)(void* user), void* user)
 {
-    return canvas_operation<int>(canvas,
-                                 0,
-                                 [&]
-                                 {
-                                     if (!frame)
-                                     {
-                                         throw std::invalid_argument(
-                                             "canvas-host: frame callback is NULL");
-                                     }
-                                     canvas->canvas.start_frame_loop(
-                                         [frame, user] { return frame(user) != 0; });
-                                     return 1;
-                                 });
+    return canvas_operation<int>(
+        canvas,
+        0,
+        [&]
+        {
+            if (!frame)
+            {
+                throw std::invalid_argument("canvas-host: frame callback is NULL");
+            }
+            canvas->canvas.start_frame_loop([frame, user] { return frame(user) != 0; });
+            return 1;
+        });
 }
 
 void canvas_host_stop_frame_loop(canvas_host_canvas* canvas)
@@ -464,68 +412,36 @@ int canvas_host_start_events(canvas_host_canvas* canvas)
 
 int canvas_host_poll_event(canvas_host_canvas* canvas, char* buffer, size_t size)
 {
-    if (!canvas)
-    {
-        remember_error(kCanvasNullError);
-        return -1;
-    }
-    clear_canvas_error(canvas);
-    if (!buffer || size == 0)
-    {
-        remember_canvas_error(canvas, kEventBufferNullError);
-        return -1;
-    }
-
-    std::string line;
-    try
-    {
-        if (!canvas->canvas.poll_event(line, size))
-        {
-            return 0;
-        }
-    }
-    catch (const std::exception& error)
-    {
-        remember_canvas_error(canvas, error);
-        return -1;
-    }
-    std::memcpy(buffer, line.c_str(), line.size() + 1);
-    return 1;
+    return canvas_operation<int>(canvas,
+                                 -1,
+                                 [&]
+                                 {
+                                     if (!buffer || size == 0)
+                                     {
+                                         throw std::invalid_argument(
+                                             std::string(kEventBufferNullError));
+                                     }
+                                     std::string line;
+                                     if (!canvas->canvas.poll_event(line, size))
+                                     {
+                                         return 0;
+                                     }
+                                     std::memcpy(buffer, line.c_str(), line.size() + 1);
+                                     return 1;
+                                 });
 }
 
 int canvas_host_send_json(canvas_host_canvas* canvas, const char* json)
 {
-    if (!canvas)
-    {
-        remember_error(kCanvasNullError);
-        return 0;
-    }
-    clear_canvas_error(canvas);
-    if (!json || !*json)
-    {
-        remember_canvas_error(canvas, kJsonNullError);
-        return 0;
-    }
-    nlohmann::json message;
-    try
-    {
-        message = nlohmann::json::parse(json);
-    }
-    catch (const std::exception& error)
-    {
-        remember_canvas_error(canvas, error);
-        return 0;
-    }
-    if (!message.is_object())
-    {
-        remember_canvas_error(canvas, kJsonObjectError);
-        return 0;
-    }
     return canvas_operation<int>(canvas,
                                  0,
                                  [&]
                                  {
-                                     canvas->canvas.send(message);
+                                     if (!json || !*json)
+                                     {
+                                         throw std::invalid_argument(std::string(kJsonNullError));
+                                     }
+                                     canvas->canvas.send(nlohmann::json::parse(json));
                                      return 1;
                                  });
 }
@@ -535,18 +451,23 @@ void canvas_host_stop(canvas_host_canvas* canvas)
     canvas_operation(canvas, [&] { canvas->canvas.stop(); });
 }
 
+#ifdef __EMSCRIPTEN__
 /**
  * @brief Provide the thread-local destructor hook libc++abi expects.
  *
  * C++ libraries compiled with thread-local destructors import this symbol.
  * Emscripten's kernel does not export it, so a side module that links such a
  * library fails to load with an unresolved symbol. canvas-host is always linked
- * into the kernel, so defining it here makes it available to those modules. This
- * build has no threads, so there is nothing to register.
+ * into the kernel, so defining it here makes it available to those modules.
+ * Thread-local destructors are registered like static destructors, which is
+ * correct for this single-threaded build.
  */
-int __cxa_thread_atexit(void (*)(void*), void*, void*)
+int __cxa_atexit(void (*)(void*), void*, void*);
+
+int __cxa_thread_atexit(void (*destructor)(void*), void* object, void* dso)
 {
-    return 0;
+    return __cxa_atexit(destructor, object, dso);
 }
+#endif
 
 } // extern "C"

@@ -10,7 +10,7 @@ namespace CanvasHostRuntime {
         root.CanvasHost = {
             attach,
             send,
-            stop: id => send(id, { type: CONTROL_STOP }),
+            stop: id => send(id, { type: "stop" }),
             get: id => instances.get(id),
             list: () => [...instances.keys()],
             setEventPort,

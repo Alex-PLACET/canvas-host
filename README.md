@@ -50,7 +50,7 @@ npm --prefix js ci
 cmake -S . -B build-dev -G Ninja \
   -DCANVAS_HOST_BUILD_TESTS=ON \
   -DCANVAS_HOST_BUILD_JS=ON \
-  -DCANVAS_HOST_MINIFIER=OFF
+  -DCANVAS_HOST_MINIFY=OFF
 cmake --build build-dev
 ctest --test-dir build-dev --output-on-failure
 ```
@@ -70,7 +70,8 @@ cmake --build build
 ```
 
 CMake uses the local TypeScript compiler from `js/node_modules/.bin` when available and falls back
-to `tsc` in `PATH`. If no supported minifier is installed, pass `-DCANVAS_HOST_MINIFIER=OFF`.
+to `tsc` in `PATH`. The embedded runtime is minified with `esbuild`; install it, or pass
+`-DCANVAS_HOST_MINIFY=OFF` to embed the runtime unminified.
 
 ### Build options
 
@@ -78,7 +79,7 @@ to `tsc` in `PATH`. If no supported minifier is installed, pass `-DCANVAS_HOST_M
 | --- | --- | --- |
 | `CANVAS_HOST_BUILD_C_API` | ON with Emscripten, OFF otherwise | Builds `canvas_host_c`; requires the JavaScript runtime. |
 | `CANVAS_HOST_BUILD_JS` | Follows `CANVAS_HOST_BUILD_C_API` | Compiles and embeds the TypeScript runtime. |
-| `CANVAS_HOST_MINIFIER` | `auto` | `auto` selects terser/esbuild; `OFF` embeds the unminified runtime. |
+| `CANVAS_HOST_MINIFY` | ON | Minifies the embedded runtime with `esbuild`; `OFF` embeds it unminified. |
 | `CANVAS_HOST_BUILD_TESTS` | OFF | Builds the Catch2 host tests. Emscripten builds ignore this option. |
 | `CANVAS_HOST_SANITIZE` | OFF | Enables ASan/UBSan for the host tests. |
 
