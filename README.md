@@ -34,7 +34,7 @@ and normalized input events, then drive their own renderer.
 - **JupyterLite and jupyterlite-xeus** to run the example notebook. The example section below points
   to its additional tooling.
 
-Emscripten 4.0.9 and 6.0.8 are covered by CI.
+Emscripten 6.0.8 is the supported toolchain.
 
 ## Build
 
@@ -144,8 +144,10 @@ canvas.stop();
 The destructor calls `stop()`, so the explicit call is optional. Stopping closes the browser
 channels, removes the canvas from `Module.GL.offscreenCanvases`, and is safe to call more than once.
 
-`require_ready()` does not wait. It throws until the transfer or initialization has completed, which
-makes it safe to rerun the cell.
+`require_ready()` does not wait by default. It throws until the transfer or initialization has
+completed, which makes it safe to rerun the cell. When a call site cannot tolerate that, drive setup
+from `start_frame_loop()` and finish it on the first frame where `ready()` is true (the example
+notebook does this), rather than blocking the interpreter.
 
 Set `config.display = false` when the canvas is displayed by the caller, or use
 `config.display_hook` to receive the generated HTML and display it yourself. This keeps attachment
@@ -292,8 +294,8 @@ Enable ASan/UBSan by adding `-DCANVAS_HOST_SANITIZE=ON` to the host configuratio
 formatted with the checked-in `.clang-format`; apply `clang-format` to `include/`, `src/`, and
 `tests/` before committing.
 
-CI runs the host tests, formatting and TypeScript type checks, and Emscripten builds for 4.0.9 and
-6.0.8. The separate Pages workflow builds and deploys the WebGL example.
+CI runs the host tests, formatting and TypeScript type checks, and an Emscripten 6.0.8 build. The
+separate Pages workflow builds and deploys the WebGL example.
 
 ## JupyterLite example
 

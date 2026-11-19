@@ -353,11 +353,11 @@ private:
 
     /**
      * @brief Query one backing-store dimension with a configured fallback.
-     * @param member JavaScript member name to query.
-     * @param fallback Value to return when every query fails.
+     * @param index 0 for width, 1 for height.
+     * @param fallback Value to return when the query fails.
      * @return The queried dimension or fallback.
      */
-    int pixel_dimension(std::string_view member, int fallback) const;
+    int pixel_dimension(int index, int fallback) const;
 
     /**
      * @brief Report the frame loop stop flag and re-schedule.
@@ -375,13 +375,6 @@ private:
      * @throws std::runtime_error When the canvas is empty or stopped.
      */
     void require_live() const;
-
-    /**
-     * @brief Run a JavaScript snippet and throw when it reports failure.
-     * @param script JavaScript source to execute.
-     * @throws std::runtime_error When the script throws or returns zero.
-     */
-    void run_script(std::string_view body) const;
 
     Mode m_mode = Mode::WorkerOffscreen;     /**< Hosting mode. */
     std::string m_id;                        /**< Canvas ID. */

@@ -211,7 +211,7 @@ namespace CanvasHostRuntime {
                 try {
                     await previous.app?.stop?.();
                 } catch (error) {
-                    reportError(previous.id, error);
+                    reportError(previous.id, error, previous.owner);
                 }
             }
             ensureLatest(id, attempt);
@@ -240,8 +240,8 @@ namespace CanvasHostRuntime {
                 app: null,
                 appGlobal: null,
                 controlHandler: null,
-                events: new BroadcastChannel(EVENT_CHANNEL),
-                status: new BroadcastChannel(STATUS_CHANNEL),
+                events: new BroadcastChannel(channelName(EVENT_CHANNEL, config.owner)),
+                status: new BroadcastChannel(channelName(STATUS_CHANNEL, config.owner)),
                 control: null,
                 pending: [],
                 abort: new AbortController(),
@@ -268,7 +268,7 @@ namespace CanvasHostRuntime {
                 }
                 closeInstance(instance);
             }
-            reportError(typeof config?.id === "string" ? config.id : "", error);
+            reportError(typeof config?.id === "string" ? config.id : "", error, config.owner);
             throw error;
         }
     }

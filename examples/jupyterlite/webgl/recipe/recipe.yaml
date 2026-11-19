@@ -19,7 +19,7 @@ requirements:
     - cmake
     - make
     - nodejs
-    - emscripten_emscripten-wasm32 ==4.0.9
+    - emscripten_emscripten-wasm32 ==6.0.8
   host:
     - xeus
     - nlohmann_json

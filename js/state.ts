@@ -17,13 +17,13 @@ namespace CanvasHostRuntime {
         element.style.color = isError ? ERROR_COLOR : STATUS_COLOR;
     }
 
-    export function reportError(id: string, error: unknown): void {
+    export function reportError(id: string, error: unknown, owner?: string): void {
         const message = String(error);
         console.error("[canvas-host]", message);
         if (!id) {
             return;
         }
-        const channel = new BroadcastChannel(STATUS_CHANNEL);
+        const channel = new BroadcastChannel(channelName(STATUS_CHANNEL, owner));
         channel.postMessage({ target: id, type: "error", message });
         setTimeout(() => channel.close(), 100);
         setStatus(id, `Canvas failed: ${message}`, true);
@@ -31,7 +31,7 @@ namespace CanvasHostRuntime {
 
     export function setError(instance: CanvasHostInstance, error: unknown): void {
         if (!instance.closed) {
-            reportError(instance.id, error);
+            reportError(instance.id, error, instance.owner);
         }
     }
 
@@ -133,7 +133,7 @@ namespace CanvasHostRuntime {
         if (instance.closed) {
             return;
         }
-        const control = new BroadcastChannel(CONTROL_CHANNEL);
+        const control = new BroadcastChannel(channelName(CONTROL_CHANNEL, instance.owner));
         instance.control = control;
         control.onmessage = event => {
             dispatchControl(instance, (event.data || {}) as ControlMessage);

@@ -50,8 +50,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - channel: https://prefix.dev/emscripten-forge-4x
-            version: 4.0.9
           - channel: https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x
             version: 6.0.8
     steps:

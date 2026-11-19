@@ -30,9 +30,17 @@ const char* test_last_html(void);
 const char* test_last_script(void);
 const char* test_script_at(int index);
 int test_script_count(void);
+const char* test_em_js_at(int index);
+int test_em_js_count(void);
+const char* test_em_js_call_arg(int call, int arg);
+int test_em_js_call_count(void);
+int test_em_js_arg_count(void);
+const char* test_em_js_arg_at(int index);
 void test_reset(void);
 
 extern int test_script_int_result;
+extern double test_script_double_result;
+const char* test_last_em_js(void);
 extern const char* test_script_string_result;
 extern int test_webgl_destroyed;
 extern int test_webgl_create_result;
@@ -69,7 +77,7 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
     REQUIRE(canvas.ready());
     REQUIRE_NOTHROW(canvas.require_ready());
     REQUIRE_NOTHROW(canvas.register_canvas());
-    REQUIRE(contains(test_last_script(), "Module.GL.offscreenCanvases"));
+    REQUIRE(contains(test_last_em_js(), "Module.GL.offscreenCanvases"));
 
     const int context = canvas_host::create_webgl2_context(canvas);
     REQUIRE(context == 42);
@@ -102,8 +110,8 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
 
     test_reset();
     canvas.send(canvas_host::nl::json{{"type", "plot"}, {"expr", "x"}});
-    REQUIRE(contains(test_last_script(), "\"target\":\"cpp-worker\""));
-    REQUIRE(contains(test_last_script(), "\"type\":\"plot\""));
+    REQUIRE(contains(test_last_em_js(), "\"target\":\"cpp-worker\""));
+    REQUIRE(contains(test_last_em_js(), "\"type\":\"plot\""));
 
     test_script_int_result = 0;
     test_reset();
@@ -168,23 +176,25 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
     std::remove(slash_path.c_str());
     slash_canvas.stop();
 
-    const std::string quoted = canvas_host::detail::js_quote("a'b<c");
+    // json_for_script feeds JSON.parse and the HTML bootstrap, so its escaping
+    // still matters now that no JS source is generated.
+    const std::string quoted = canvas_host::detail::json_for_script("a'b<c");
     REQUIRE(quoted == "\"a'b\\u003cc\"");
 
-    const std::string escaped_js = canvas_host::detail::js_quote("a\"b\\c\n<");
+    const std::string escaped_js = canvas_host::detail::json_for_script("a\"b\\c\n<");
     REQUIRE(escaped_js == "\"a\\\"b\\\\c\\n\\u003c\"");
 
-    const std::string separators = canvas_host::detail::js_quote("a"
-                                                                 "\xE2\x80\xA8"
-                                                                 "b"
-                                                                 "\xE2\x80\xA9"
-                                                                 "c");
+    const std::string separators = canvas_host::detail::json_for_script("a"
+                                                                        "\xE2\x80\xA8"
+                                                                        "b"
+                                                                        "\xE2\x80\xA9"
+                                                                        "c");
     REQUIRE(separators == "\"a\\u2028b\\u2029c\"");
 
-    const std::string accented = canvas_host::detail::js_quote("\xC3\xA9");
+    const std::string accented = canvas_host::detail::json_for_script("\xC3\xA9");
     REQUIRE(accented == "\"\\u00e9\"");
 
-    const std::string emoji = canvas_host::detail::js_quote("\xF0\x9F\x98\x80");
+    const std::string emoji = canvas_host::detail::json_for_script("\xF0\x9F\x98\x80");
     REQUIRE(emoji == "\"\\ud83d\\ude00\"");
 }
 
@@ -276,10 +286,19 @@ TEST_CASE("C++ wrapper stops a canvas when it is destroyed", "[canvas_host]")
         REQUIRE(canvas.id() == "raii");
     }
 
-    const std::string script = test_last_script();
-    REQUIRE(contains(script, "__canvas_host_info_raii"));
-    REQUIRE(contains(script, "Module.GL.offscreenCanvases"));
-    REQUIRE(contains(script, "delete Module.GL.offscreenCanvases"));
+    // stop() compiles its teardown instead of generating a script, so assert on
+    // the recorded EM_JS body and on the arguments it received.
+    const std::string body = test_last_em_js();
+    REQUIRE(contains(body, "canvas_host_teardown"));
+    REQUIRE(contains(body, "Module.GL.offscreenCanvases"));
+    REQUIRE(contains(body, "delete Module.GL.offscreenCanvases"));
+
+    // argument order: stop json, global name, id, info name, events file,
+    // control key, control channel, owner
+    REQUIRE(test_em_js_arg_count() == 8);
+    REQUIRE(contains(test_em_js_arg_at(2), "raii"));
+    REQUIRE(contains(test_em_js_arg_at(3), "__canvas_host_info_raii"));
+    REQUIRE(contains(test_last_em_js(), "canvas_host_teardown"));
 }
 
 TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_host]")
@@ -291,7 +310,7 @@ TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_h
     hidden.display = false;
     auto hidden_canvas = canvas_host::attach_worker(hidden);
     REQUIRE(test_last_html()[0] == '\0');
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_hidden"));
+    REQUIRE(contains(test_last_em_js(), "__canvas_host_info_hidden"));
 
     std::string displayed;
     canvas_host::WorkerConfig hooked;
@@ -312,11 +331,11 @@ TEST_CASE("C++ wrapper can stop explicitly and still be destroyed safely", "[can
     worker.canvas_id = "explicit-stop";
     auto canvas = canvas_host::attach_worker(worker);
     canvas.stop();
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_explicit-stop"));
+    REQUIRE(contains(test_last_em_js(), "__canvas_host_info_explicit-stop"));
 
     test_reset();
     canvas.stop();
-    REQUIRE(std::string(test_last_script()).empty());
+    REQUIRE(std::string(test_last_em_js()).empty());
 }
 
 TEST_CASE("C++ wrapper rejects malformed event JSON", "[canvas_host]")
@@ -566,26 +585,48 @@ TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]"
     canvas_host::WorkerConfig config;
     config.canvas_id = "same-id";
     auto canvas = canvas_host::attach_worker(config);
-    const std::string first_install = test_last_script();
+    const std::string first_install = test_last_em_js();
+    // Argument 1 of the install call is the owner token for this attach.
+    const std::string first_install_owner =
+        test_em_js_call_count() > 0 ? test_em_js_call_arg(test_em_js_call_count() - 1, 1) : "";
+
+    // Reattaching stops the old canvas, whose teardown no longer records a
+    // script, so the only new script is the new attach's status listener.
     canvas = canvas_host::attach_worker(config);
-    const std::string second_install = test_script_at(test_script_count() - 2);
-    const std::string old_stop = test_script_at(test_script_count() - 1);
+    // The new attach installs its status listener before the old canvas is torn
+    // down, so find the newest install record rather than assuming it is last.
+    std::string second_install;
+    for (int index = test_em_js_count() - 1; index >= 0; --index)
+    {
+        const std::string candidate = test_em_js_at(index);
+        if (contains(candidate, "canvas_host_install_status_listener"))
+        {
+            second_install = candidate;
+            break;
+        }
+    }
+    REQUIRE_FALSE(second_install.empty());
+    REQUIRE(second_install != first_install);
 
-    const std::regex install_owner(R"re(owner: "([^"]+)")re");
-    const std::regex stop_owner(R"re(owner === "([^"]+)")re");
-    std::smatch first_match;
-    std::smatch second_match;
-    std::smatch stop_match;
-    REQUIRE(std::regex_search(first_install, first_match, install_owner));
-    REQUIRE(std::regex_search(second_install, second_match, install_owner));
-    REQUIRE(std::regex_search(old_stop, stop_match, stop_owner));
-
-    const std::string first = first_match[1];
-    const std::string second = second_match[1];
-    REQUIRE_FALSE(first.empty());
+    // The owner token is argument 1 of the compiled install call.
+    std::string second;
+    for (int call = test_em_js_call_count() - 1; call >= 0; --call)
+    {
+        if (contains(test_em_js_at(call), "canvas_host_install_status_listener"))
+        {
+            second = test_em_js_call_arg(call, 1);
+            break;
+        }
+    }
     REQUIRE_FALSE(second.empty());
+    const std::string first = first_install_owner;
+    REQUIRE_FALSE(first.empty());
     REQUIRE(first != second);
-    REQUIRE(std::string(stop_match[1]) == first);
+
+    // The old canvas's compiled teardown received its own owner token in the
+    // last argument, so it cannot tear down the newer attach.
+    REQUIRE(test_em_js_arg_count() == 8);
+    REQUIRE(std::string(test_em_js_arg_at(7)) == first);
     REQUIRE(contains(test_last_html(), "\"owner\":\"" + second + "\""));
     canvas.stop();
 }
@@ -600,9 +641,9 @@ TEST_CASE("Main-thread canvases report the DPR published by the page", "[canvas_
     app.factory = "createApp";
     auto canvas = canvas_host::attach_main(app);
 
-    REQUIRE(contains(test_last_script(), "'metrics'"));
-    test_script_string_result = "1.5";
+    REQUIRE(contains(test_last_em_js(), "'metrics'"));
+    test_script_double_result = 1.5;
     REQUIRE(canvas.device_pixel_ratio() == 1.5);
-    test_script_string_result = "";
+    test_script_double_result = 0.0;
     canvas.stop();
 }

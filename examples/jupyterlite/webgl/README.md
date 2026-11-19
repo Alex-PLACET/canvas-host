@@ -9,10 +9,21 @@ and raw WebGL2:
 4. poll and log pointer and keyboard events in a render loop
 5. stop the loop, destroy the context, and close the canvas
 
+The attach, context, and render loop run in a single cell. Context creation
+needs the transferred canvas, and the kernel cannot block for that transfer
+without JSPI (see below), so the cell starts `start_frame_loop()` immediately
+and its first frame that sees `ready()` finishes the setup. The canvas renders
+without running a second cell.
+
+Building canvas-host with `CANVAS_HOST_JSPI=ON` would let `require_ready()`
+block instead, but that is off here: Emscripten 6.0.8 marks the kernel's
+`dlopen` as a suspending import and the runtime aborts during instantiation
+under `-sJSPI`.
+
 The fragment shader draws a glow under the pointer. Clicking the canvas or
 holding a key changes its color.
 
-The context cell prints the type of each polled event with `std::cout`:
+The render cell prints the type of each polled event with `std::cout`:
 
 ```text
 pointerdown
@@ -31,7 +42,7 @@ commit `6b1503e96612b4871be659d3ad631b67a67c3131`.
 The kernel build uses two environments because the tools and the wasm
 packages target different platforms:
 
-- `environment-wasm-build.yml`: host tools (`cmake`, Emscripten 4.0.9, Node.js,
+- `environment-wasm-build.yml`: host tools (`cmake`, Emscripten 6.0.8, Node.js,
   esbuild)
 - `environment-wasm-host.yml`: wasm dependencies of xeus-cpp
 
@@ -84,9 +95,8 @@ Open:
 http://127.0.0.1:8040/lab/index.html?path=webgl.ipynb
 ```
 
-Run the cells in order. The attach cell must finish rendering before the
-context cell runs, because the browser transfers the canvas to the worker
-asynchronously.
+Run the cells in order. The render cell attaches, creates the context, and
+starts the loop in one run; the stop cell releases it.
 
 ## Deployment
 

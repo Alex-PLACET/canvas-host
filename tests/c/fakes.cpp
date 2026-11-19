@@ -3,7 +3,10 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
+#include <algorithm>
+#include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -61,15 +64,37 @@ namespace
 {
 
 std::vector<std::string> g_scripts;
+std::vector<std::string> g_em_js;
+std::vector<std::string> g_em_js_args;
+std::vector<std::vector<std::string>> g_em_js_calls;
 std::string g_html;
 
 } // namespace
+
+namespace canvas_host_test
+{
+
+const char* current_em_js_name = "";
+
+void record_em_js(const char* name, const char* body)
+{
+    g_em_js.emplace_back(std::string(name ? name : "") + '\n' + (body ? body : ""));
+}
+
+void record_em_js_args(const std::string* args, std::size_t count)
+{
+    g_em_js_args.assign(args, args + count);
+    g_em_js_calls.push_back(g_em_js_args);
+}
+
+} // namespace canvas_host_test
 
 extern "C"
 {
 
 int test_display_should_fail = 0;
 int test_script_int_result = 0;
+double test_script_double_result = 0.0;
 const char* test_script_string_result = "";
 int test_webgl_destroyed = 0;
 int test_webgl_create_result = 42;
@@ -85,6 +110,49 @@ const char* test_last_script(void)
 
 int test_script_count(void) { return static_cast<int>(g_scripts.size()); }
 
+int test_em_js_count(void) { return static_cast<int>(g_em_js.size()); }
+
+const char* test_em_js_at(int index)
+{
+    return index >= 0 && index < static_cast<int>(g_em_js.size()) ? g_em_js[index].c_str() : "";
+}
+
+const char* test_last_em_js(void)
+{
+    static std::string combined;
+    combined.clear();
+    if (!g_em_js.empty())
+    {
+        combined += g_em_js.back();
+    }
+    for (const std::string& arg : g_em_js_args)
+    {
+        combined += '\n';
+        combined += arg;
+    }
+    return combined.c_str();
+}
+
+int test_em_js_arg_count(void) { return static_cast<int>(g_em_js_args.size()); }
+
+const char* test_em_js_call_arg(int call, int arg)
+{
+    if (call < 0 || arg < 0 || call >= static_cast<int>(g_em_js_calls.size()) ||
+        arg >= static_cast<int>(g_em_js_calls[static_cast<std::size_t>(call)].size()))
+    {
+        return "";
+    }
+    return g_em_js_calls[static_cast<std::size_t>(call)][static_cast<std::size_t>(arg)].c_str();
+}
+
+int test_em_js_call_count(void) { return static_cast<int>(g_em_js_calls.size()); }
+
+const char* test_em_js_arg_at(int index)
+{
+    return index >= 0 && index < static_cast<int>(g_em_js_args.size()) ? g_em_js_args[index].c_str()
+                                                                       : "";
+}
+
 const char* test_script_at(int index)
 {
     return index >= 0 && index < static_cast<int>(g_scripts.size()) ? g_scripts[index].c_str() : "";
@@ -93,6 +161,9 @@ const char* test_script_at(int index)
 void test_reset(void)
 {
     g_scripts.clear();
+    g_em_js.clear();
+    g_em_js_args.clear();
+    g_em_js_calls.clear();
     g_html.clear();
     test_webgl_destroyed = 0;
 }
@@ -137,6 +208,55 @@ void emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
 }
 
 } // extern "C"
+
+namespace canvas_host_test
+{
+
+int EmJsResult<int>::value()
+{
+    // Setup entry points return a status code, so they succeed unless the test
+    // asked for a failure by clearing test_script_int_result.
+    static constexpr std::string_view kStatusFunctions[] = {"ch_js_register", "ch_js_start_events"};
+    for (std::string_view name : kStatusFunctions)
+    {
+        if (name == current_em_js_name)
+        {
+            return test_script_int_result != 0 ? 0 : 1;
+        }
+    }
+    return test_script_int_result;
+}
+
+double EmJsResult<double>::value() { return test_script_double_result; }
+
+void fill_em_js_out(const char* name, void* out, int count)
+{
+    const std::string_view fn(name ? name : "");
+    if (fn == "canvas_host_info_error")
+    {
+        auto* text = static_cast<char*>(out);
+        const std::string message = test_script_string_result ? test_script_string_result : "";
+        const std::size_t limit = static_cast<std::size_t>(count > 0 ? count - 1 : 0);
+        const std::size_t size = std::min(message.size(), limit);
+        std::memcpy(text, message.data(), size);
+        text[size] = '\0';
+    }
+    else if (fn == "canvas_host_info_pixel_size")
+    {
+        auto* values = static_cast<int*>(out);
+        values[0] = test_script_int_result;
+        values[1] = test_script_int_result;
+    }
+    else if (fn == "ch_js_register" || fn == "ch_js_start_events")
+    {
+        if (count > 0)
+        {
+            static_cast<char*>(out)[0] = '\0';
+        }
+    }
+}
+
+} // namespace canvas_host_test
 
 namespace xeus
 {

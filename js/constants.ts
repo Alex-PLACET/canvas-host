@@ -9,6 +9,13 @@ namespace CanvasHostRuntime {
     export const EVENT_CHANNEL = "canvas-host-events";
     export const STATUS_CHANNEL = "canvas-host-status";
 
+    /**
+     * Suffix a channel basename with an owner token so concurrent kernels and
+     * tabs do not share broadcasts.
+     */
+    export const channelName = (base: string, owner?: string): string =>
+        owner ? `${base}-${owner}` : base;
+
     export const DEFAULT_APP_GLOBAL = "__canvas_host_app";
     export const STATUS_COLOR = "#8a8aa0";
     export const ERROR_COLOR = "#ff7070";

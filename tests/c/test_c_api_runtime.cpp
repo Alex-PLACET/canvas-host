@@ -16,10 +16,15 @@ extern "C"
 {
 const char* test_last_html(void);
 const char* test_last_script(void);
+const char* test_em_js_at(int index);
+int test_em_js_arg_count(void);
+const char* test_em_js_arg_at(int index);
 void test_reset(void);
 
 extern int test_display_should_fail;
 extern int test_script_int_result;
+extern double test_script_double_result;
+const char* test_last_em_js(void);
 extern const char* test_script_string_result;
 extern int test_webgl_destroyed;
 }
@@ -56,7 +61,8 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
     REQUIRE(contains(html, "aria-label=\"Interactive canvas\""));
     REQUIRE_FALSE(contains(html, "outline:none"));
     REQUIRE_FALSE(contains(html, "pxpx"));
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-worker"));
+    REQUIRE(contains(test_last_em_js(), "canvas_host_install_status_listener"));
+    REQUIRE(contains(test_last_em_js(), "__canvas_host_info_c-worker"));
     REQUIRE(std::strcmp(canvas_host_id(canvas), "c-worker") == 0);
     REQUIRE(std::strcmp(canvas_host_global_name(canvas), "__canvas_host_canvas_c-worker") == 0);
     REQUIRE(canvas_host_width(canvas) == 800);
@@ -83,14 +89,14 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
 
     test_script_int_result = 1;
     REQUIRE(canvas_host_register_canvas(canvas));
-    REQUIRE(contains(test_last_script(), "Module.GL.offscreenCanvases"));
-    REQUIRE(contains(test_last_script(), "c-worker"));
+    REQUIRE(contains(test_last_em_js(), "Module.GL.offscreenCanvases"));
+    REQUIRE(contains(test_last_em_js(), "c-worker"));
 
     REQUIRE(canvas_host_start_events(canvas));
-    REQUIRE(contains(test_last_script(), "canvas-host-events"));
-    REQUIRE(contains(test_last_script(), "flags: 'a'"));
-    REQUIRE(contains(test_last_script(), "Module.FS.stat"));
-    REQUIRE(contains(test_last_script(), "1048576"));
+    REQUIRE(contains(test_last_em_js(), "canvas-host-events"));
+    REQUIRE(contains(test_last_em_js(), "flags: 'a'"));
+    REQUIRE(contains(test_last_em_js(), "Module.FS.stat"));
+    REQUIRE(contains(test_last_em_js(), "1048576"));
 
     path = std::format("/tmp/canvas-host-events-{}", canvas_host_id(canvas));
     FILE* file = std::fopen(path.c_str(), "wb");
@@ -125,8 +131,8 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
 
     test_reset();
     REQUIRE(canvas_host_send_json(canvas, "{\"type\":\"plot\",\"expr\":\"x\"}"));
-    REQUIRE(contains(test_last_script(), "\"target\":\"c-worker\""));
-    REQUIRE(contains(test_last_script(), "\"type\":\"plot\""));
+    REQUIRE(contains(test_last_em_js(), "\"target\":\"c-worker\""));
+    REQUIRE(contains(test_last_em_js(), "\"type\":\"plot\""));
     REQUIRE_FALSE(canvas_host_send_json(canvas, "[]"));
     REQUIRE(contains(canvas_host_error(canvas), "object"));
 
@@ -138,8 +144,12 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
 
     test_reset();
     canvas_host_stop(canvas);
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-worker"));
-    REQUIRE(contains(test_last_script(), "/tmp/canvas-host-events-c-worker"));
+    // stop() compiles its teardown, so the id and events path arrive as C
+    // arguments instead of being interpolated into a script.
+    REQUIRE(contains(test_em_js_at(0), "canvas_host_teardown"));
+    REQUIRE(test_em_js_arg_count() == 8);
+    REQUIRE(contains(test_em_js_arg_at(3), "__canvas_host_info_c-worker"));
+    REQUIRE(contains(test_em_js_arg_at(4), "/tmp/canvas-host-events-c-worker"));
 
     file = std::fopen(path.c_str(), "wb");
     REQUIRE(file != nullptr);
@@ -230,7 +240,7 @@ TEST_CASE("C API can attach without displaying the canvas", "[canvas_host]")
     canvas_host_canvas* canvas = canvas_host_attach_worker(&worker);
     REQUIRE(canvas != nullptr);
     REQUIRE(std::string(test_last_html()).empty());
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-hidden"));
+    REQUIRE(contains(test_last_em_js(), "__canvas_host_info_c-hidden"));
     canvas_host_destroy(canvas);
 }
 
@@ -258,6 +268,6 @@ TEST_CASE("C API removes the status listener when display fails", "[canvas_host]
     test_display_should_fail = 0;
 
     REQUIRE(canvas == nullptr);
-    REQUIRE(contains(test_last_script(), "__canvas_host_info_c-display-fail"));
-    REQUIRE(contains(test_last_script(), "delete globalThis"));
+    REQUIRE(contains(test_last_em_js(), "__canvas_host_info_c-display-fail"));
+    REQUIRE(contains(test_last_em_js(), "delete globalThis"));
 }

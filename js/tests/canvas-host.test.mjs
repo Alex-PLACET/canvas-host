@@ -744,7 +744,10 @@ test("stop messages from a superseded kernel canvas are ignored", async () => {
         owner: "new-owner"
     });
 
-    const control = new BroadcastChannel("canvas-host-control");
+    // A superseded kernel canvas that reuses the id would broadcast on its own
+    // owner-scoped channel; the owner field also guards a message delivered on
+    // the live channel.
+    const control = new BroadcastChannel("canvas-host-control-new-owner");
     control.postMessage({ target: id, type: "stop", owner: "old-owner" });
     await delay(20);
     assert.ok(CanvasHost.get(id));
@@ -752,6 +755,44 @@ test("stop messages from a superseded kernel canvas are ignored", async () => {
     control.postMessage({ target: id, type: "stop", owner: "new-owner" });
     await waitFor(() => CanvasHost.get(id) === undefined);
     control.close();
+});
+
+test("owners isolate the broadcast channels", async () => {
+    const first = "owner-a";
+    const second = "owner-b";
+    addCanvas(first);
+    addCanvas(second);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id: first,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        owner: "o-a"
+    });
+    await CanvasHost.attach({
+        mode: "main",
+        id: second,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        owner: "o-b"
+    });
+
+    const a = CanvasHost.get(first);
+    const b = CanvasHost.get(second);
+    assert.equal(a.events.name, "canvas-host-events-o-a");
+    assert.equal(a.status.name, "canvas-host-status-o-a");
+    assert.equal(a.control.name, "canvas-host-control-o-a");
+    assert.equal(b.events.name, "canvas-host-events-o-b");
+    assert.equal(b.status.name, "canvas-host-status-o-b");
+    assert.equal(b.control.name, "canvas-host-control-o-b");
+
+    CanvasHost.stop(first);
+    CanvasHost.stop(second);
+    await waitFor(() => CanvasHost.get(first) === undefined && CanvasHost.get(second) === undefined);
 });
 
 test("main control messages wait until start finishes", async () => {

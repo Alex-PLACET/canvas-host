@@ -29,13 +29,9 @@ void log(std::ostream* stream, std::string_view message) noexcept;
 inline constexpr std::string_view kErrorPrefix = "canvas-host: ";
 inline constexpr std::string_view kUnknownError = "unknown error";
 inline constexpr double kDefaultDevicePixelRatio = 1.0;
+/** @brief Maximum queued event bytes before new events are dropped. */
+inline constexpr int kEventQueueCapacity = 1024 * 1024;
 
-/**
- * @brief Quote a string as a JavaScript/JSON string literal.
- * @param value String to quote.
- * @return A JavaScript string literal including the surrounding double quotes.
- */
-std::string js_quote(std::string_view value);
 /**
  * @brief Build a unique canvas ID.
  * @param prefix Prefix for the generated ID.
@@ -59,13 +55,6 @@ std::string json_for_script(const nl::json& value);
  * @return The info-global name.
  */
 std::string info_global(std::string_view id);
-/**
- * @brief Build the JavaScript expression that resolves the owning canvas info object.
- * @param id Canvas ID.
- * @param owner Owner token stored by this attach.
- * @return A JS expression evaluating to the info object, or null.
- */
-std::string owned_info(std::string_view id, std::string_view owner);
 /**
  * @brief Reject JavaScript global names that would mutate object prototypes.
  * @param name Global name to validate.
@@ -111,6 +100,58 @@ void display_html(const std::string& html);
  * @return The event-queue path.
  */
 std::string events_path(std::string_view id);
+/**
+ * @brief Query the status object that records readiness and errors.
+ *
+ * These wrap the compiled EM_JS helpers in real C++ functions. EM_JS bodies
+ * become env imports, which the JIT side module cannot resolve through the
+ * dynamic linker, so the public API must call these wasm-exported wrappers.
+ *
+ * @param info_name Name of the info global for this attach.
+ * @param owner Owner token for this attach.
+ * @param global_name Worker global that receives the OffscreenCanvas, or empty.
+ * @return true when the canvas reports ready (and, for worker canvases, the
+ *         OffscreenCanvas is stored).
+ */
+bool canvas_info_ready(std::string_view info_name,
+                       std::string_view owner,
+                       std::string_view global_name);
+/**
+ * @brief Report whether the page recorded an error for this attach.
+ */
+bool canvas_info_has_error(std::string_view info_name, std::string_view owner);
+/**
+ * @brief Return the page-recorded error, or an empty string when there is none.
+ */
+std::string canvas_info_error(std::string_view info_name, std::string_view owner);
+/**
+ * @brief Return the device pixel ratio published by the page, or 0.
+ */
+double canvas_info_dpr(std::string_view info_name, std::string_view owner);
+/**
+ * @brief Read the backing-store size into out.
+ * @param canvas_first Prefer the transferred OffscreenCanvas over the info size.
+ * @param out Receives width then height; zero when unknown.
+ */
+void canvas_info_pixel_size(std::string_view info_name,
+                            std::string_view owner,
+                            std::string_view global_name,
+                            bool canvas_first,
+                            std::array<int, 2>& out);
+
+/**
+ * @brief Build a BroadcastChannel name scoped to one attach.
+ * @param base Channel basename, such as `canvas-host-status`.
+ * @param owner Owner token for this attach, possibly empty.
+ * @return The basename when the owner is empty, otherwise `base-owner`.
+ */
+std::string channel_name(std::string_view base, std::string_view owner);
+/**
+ * @brief Build the JavaScript global that caches one attach's control channel.
+ * @param owner Owner token for this attach, possibly empty.
+ * @return `__canvas_host_control_<owner>`, or `__canvas_host_control` when empty.
+ */
+std::string control_global(std::string_view owner);
 /**
  * @brief Install the BroadcastChannel listener that records readiness and errors.
  * @param id Canvas ID.

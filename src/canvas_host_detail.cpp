@@ -55,6 +55,51 @@ std::string html_escape(std::string_view text)
     return result;
 }
 
+// The status listener records readiness and errors reported by the page. It is
+// compiled rather than generated so install/remove never build and evaluate a
+// script.
+// clang-format off
+EM_JS(void, canvas_host_install_status_listener, (const char* info_name, const char* owner,
+                                                  const char* id, const char* channel_name), {
+    const name = UTF8ToString(info_name);
+    const previous = globalThis[name];
+    if (previous) {
+        if (previous.status) previous.status.close();
+        if (previous.events) previous.events.close();
+    }
+
+    const canvasId = UTF8ToString(id);
+    const info = {
+        owner: UTF8ToString(owner), ready: false, error: '', width: 0, height: 0, dpr: 0,
+        status: null, events: null
+    };
+    const channel = new BroadcastChannel(UTF8ToString(channel_name));
+    channel.onmessage = event => {
+        const data = event.data || {};
+        if (data.target && data.target !== canvasId) return;
+        if (data.type === 'ready' || data.type === 'metrics') {
+            if (data.type === 'ready') info.ready = true;
+            if (data.width) info.width = data.width;
+            if (data.height) info.height = data.height;
+            if (data.dpr) info.dpr = data.dpr;
+        } else if (data.type === 'error') {
+            info.error = String(data.message || 'canvas-host error');
+        }
+    };
+    info.status = channel;
+    globalThis[name] = info;
+});
+
+EM_JS(void, canvas_host_remove_status_listener, (const char* info_name, const char* owner), {
+    const name = UTF8ToString(info_name);
+    const raw = globalThis[name];
+    const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
+    if (!info) return;
+    if (info.status) info.status.close();
+    if (info.events) info.events.close();
+    delete globalThis[name];
+});
+// clang-format on
 } // namespace
 
 void log(std::ostream* stream, std::string_view message) noexcept
@@ -71,11 +116,6 @@ void log(std::ostream* stream, std::string_view message) noexcept
     {
         // Diagnostics must never change the outcome of the operation.
     }
-}
-
-std::string js_quote(std::string_view value)
-{
-    return json_for_script(nl::json(std::string(value)));
 }
 
 std::string make_id(std::string_view prefix)
@@ -97,13 +137,6 @@ std::string json_for_script(const nl::json& value)
 }
 
 std::string info_global(std::string_view id) { return std::format("__canvas_host_info_{}", id); }
-
-std::string owned_info(std::string_view id, std::string_view owner)
-{
-    return std::format("(function(i) {{ return i && i.owner === {} ? i : null; }})(globalThis[{}])",
-                       js_quote(owner),
-                       js_quote(info_global(id)));
-}
 
 void validate_global_name(std::string_view name, std::string_view field)
 {
@@ -208,54 +241,32 @@ std::string events_path(std::string_view id)
     return result;
 }
 
+std::string channel_name(std::string_view base, std::string_view owner)
+{
+    return owner.empty() ? std::string(base) : std::format("{}-{}", base, owner);
+}
+
+std::string control_global(std::string_view owner)
+{
+    return owner.empty() ? std::string("__canvas_host_control")
+                         : std::format("__canvas_host_control_{}", owner);
+}
+
 void install_status_listener(std::string_view id, std::string_view owner)
 {
     const std::string name = info_global(id);
-    const std::string script = std::format(
-        R"JS((function() {{
-    var previous = globalThis[{0}];
-    if (previous) {{
-        if (previous.status) previous.status.close();
-        if (previous.events) previous.events.close();
-    }}
-    var info = {{ owner: {1}, ready: false, error: '', width: 0, height: 0, dpr: 0,
-                  status: null, events: null }};
-    var channel = new BroadcastChannel('canvas-host-status');
-    channel.onmessage = function(event) {{
-        var data = event.data || {{}};
-        if (data.target && data.target !== {2}) return;
-        if (data.type === 'ready' || data.type === 'metrics') {{
-            if (data.type === 'ready') info.ready = true;
-            if (data.width) info.width = data.width;
-            if (data.height) info.height = data.height;
-            if (data.dpr) info.dpr = data.dpr;
-        }} else if (data.type === 'error') {{
-            info.error = String(data.message || 'canvas-host error');
-        }}
-    }};
-    info.status = channel;
-    globalThis[{0}] = info;
-}})()
-)JS",
-        js_quote(name),
-        js_quote(owner),
-        js_quote(id));
-    emscripten_run_script(script.c_str());
+    const std::string owner_text(owner);
+    const std::string id_text(id);
+    const std::string channel = channel_name("canvas-host-status", owner);
+    canvas_host_install_status_listener(
+        name.c_str(), owner_text.c_str(), id_text.c_str(), channel.c_str());
 }
 
 void remove_status_listener(std::string_view id, std::string_view owner)
 {
-    const std::string script = std::format(
-        R"JS((function(i) {{
-    if (!i) return;
-    if (i.status) i.status.close();
-    if (i.events) i.events.close();
-    delete globalThis[{0}];
-}})({1}))
-)JS",
-        js_quote(info_global(id)),
-        owned_info(id, owner));
-    emscripten_run_script(script.c_str());
+    const std::string name = info_global(id);
+    const std::string owner_text(owner);
+    canvas_host_remove_status_listener(name.c_str(), owner_text.c_str());
 }
 
 } // namespace detail
