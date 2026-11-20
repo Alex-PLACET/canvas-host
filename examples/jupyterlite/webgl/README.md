@@ -10,15 +10,9 @@ and raw WebGL2:
 5. stop the loop, destroy the context, and close the canvas
 
 The attach, context, and render loop run in a single cell. Context creation
-needs the transferred canvas, and the kernel cannot block for that transfer
-without JSPI (see below), so the cell starts `start_frame_loop()` immediately
-and its first frame that sees `ready()` finishes the setup. The canvas renders
-without running a second cell.
-
-Building canvas-host with `CANVAS_HOST_JSPI=ON` would let `require_ready()`
-block instead, but that is off here: Emscripten 6.0.8 marks the kernel's
-`dlopen` as a suspending import and the runtime aborts during instantiation
-under `-sJSPI`.
+needs the transferred canvas, and a cell cannot wait for that transfer, so the
+cell starts `start_frame_loop()` immediately and its first frame that sees
+`ready()` finishes the setup. The canvas renders without running a second cell.
 
 The fragment shader draws a glow under the pointer. Clicking the canvas or
 holding a key changes its color.

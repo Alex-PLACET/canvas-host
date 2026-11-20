@@ -32,10 +32,6 @@ option(CANVAS_HOST_BUILD_JS
 
 option(CANVAS_HOST_MINIFY "Minify the embedded browser runtime with esbuild" ON)
 
-# Compiling the readiness wait without -sJSPI traps at run time, so one option
-# owns both the compile definition and the link flag.
-option(CANVAS_HOST_JSPI "Compile the readiness wait for JSPI so require_ready() can block" OFF)
-
 set(CANVAS_HOST_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${CANVAS_HOST_GENERATED_DIR}")
 
@@ -58,10 +54,6 @@ if(CANVAS_HOST_BUILD_C_API AND NOT CANVAS_HOST_BUILD_JS)
         "canvas-host: CANVAS_HOST_BUILD_C_API=ON requires "
         "CANVAS_HOST_BUILD_JS=ON so the browser runtime can be embedded."
     )
-endif()
-
-if(CANVAS_HOST_JSPI AND NOT EMSCRIPTEN)
-    message(FATAL_ERROR "canvas-host: CANVAS_HOST_JSPI requires the Emscripten toolchain")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/canvas-host-js.cmake")
@@ -148,11 +140,6 @@ if(CANVAS_HOST_BUILD_C_API)
         -sSUPPORT_LONGJMP=wasm
         -fwasm-exceptions
     )
-
-    if(CANVAS_HOST_JSPI)
-        target_compile_definitions(canvas_host_c PRIVATE CANVAS_HOST_JSPI=1)
-        target_link_options(canvas_host_c INTERFACE -sJSPI)
-    endif()
 
     list(APPEND CANVAS_HOST_INSTALL_TARGETS canvas_host_c)
 endif()

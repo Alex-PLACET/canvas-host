@@ -74,8 +74,7 @@ fi
     -c https://prefix.dev/conda-forge \
     canvas-host
 
-# The 6.x channel ships no cppinterop (and its xeus-lite-static binds
-# notify_listener synchronously), so both are built from source against the
+# The 6.x channel ships no cppinterop, so it is built from source against the
 # channel's LLVM/Clang toolchain. CppInterOp must land before xeus-cpp is
 # configured, because xeus-cpp's find_package(CppInterOp) runs at configure
 # time.
@@ -166,21 +165,6 @@ fi
 # the main kernel and export its symbols so incremental modules can resolve
 # canvas_host::attach_worker and the rest of the C++ API.
 CANVAS_HOST_LINK_FLAGS="-Wl,--whole-archive ${HOST_ENV}/lib/libcanvas_host_c.a -Wl,--no-whole-archive -sEXPORT_ALL=1"
-
-# JSPI is not enabled here, although canvas-host supports it
-# (-DCANVAS_HOST_JSPI=ON).
-#
-# Emscripten 6.0.8 marks every JS-library async import as suspending under
-# -sJSPI (`_dlopen_js__async: 'auto'` in src/lib/libdylink.js). This kernel is
-# a MAIN_MODULE that preloads libxeus.so and libclangCppInterOp.so, so the
-# first loadDylibs() at instantiation calls that import with no enclosing
-# WebAssembly.promising frame and aborts with
-# "SuspendError: trying to suspend without WebAssembly.promising" before any
-# cell runs. promising() only accepts wasm exports, so the load cannot be
-# wrapped from JS, and the 6.x channel ships no xeus-static for a static link.
-# Re-enable JSPI_STATIC_FLAGS with -sJSPI once the toolchain stops marking dlopen
-# async, or when the kernel can link statically.
-JSPI_STATIC_FLAGS=""
 
 if [[ ! -d "${SRC}/.git" ]]; then
     mkdir -p "${SRC}"
@@ -278,7 +262,7 @@ PATH="${BUILD_ENV}/bin:${PATH}" emcmake cmake \
     -DSYSROOT_PATH="${BUILD_ENV}/opt/emsdk/upstream/emscripten/cache/sysroot" \
     -DXEUS_CPP_EMSCRIPTEN_WEBGL=ON \
     -DXEUS_CPP_BUILD_TESTS=OFF \
-    -DCMAKE_EXE_LINKER_FLAGS="-L${HOST_ENV}/lib ${CANVAS_HOST_LINK_FLAGS} ${JSPI_STATIC_FLAGS} ${CMAKE_EXE_LINKER_FLAGS:-}"
+    -DCMAKE_EXE_LINKER_FLAGS="-L${HOST_ENV}/lib ${CANVAS_HOST_LINK_FLAGS} ${CMAKE_EXE_LINKER_FLAGS:-}"
 
 PATH="${BUILD_ENV}/bin:${PATH}" cmake --build "${BUILD}" \
     --target install \

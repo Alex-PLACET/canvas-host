@@ -418,49 +418,12 @@ std::string Canvas::error() const
     return message.empty() ? std::string(detail::kUnknownError) : message;
 }
 
-#if defined(CANVAS_HOST_JSPI)
-// Requires -sJSPI: without it the call traps instead of suspending. The link
-// flag comes from CANVAS_HOST_JSPI on canvas_host_c, which also sets this
-// definition, so the compiled and linked halves stay paired.
-// clang-format off
-// clang-format would rewrite the JS body (operators, arrow functions), so the
-// block is kept verbatim.
-EM_ASYNC_JS(int, canvas_host_wait_ready, (const char* info_name, const char* owner,
-                                          int timeout_ms), {
-    const name = UTF8ToString(info_name);
-    const own = UTF8ToString(owner);
-    const deadline = performance.now() + timeout_ms;
-    while (performance.now() < deadline) {
-        const info = globalThis[name];
-        if (info && info.owner === own) {
-            if (info.error) return -1;
-            if (info.ready) return 1;
-        }
-        await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    return 0;
-});
-// clang-format on
-#endif
-
 void Canvas::require_ready() const
 {
     if (ready())
     {
         return;
     }
-#if defined(CANVAS_HOST_JSPI)
-    const int state =
-        canvas_host_wait_ready(detail::info_global(m_id).c_str(), m_owner.c_str(), 5000);
-    if (state == -1)
-    {
-        throw std::runtime_error(std::format("{}{}", detail::kErrorPrefix, error()));
-    }
-    if (ready())
-    {
-        return;
-    }
-#endif
     throw std::runtime_error("canvas-host: the canvas is not ready yet. "
                              "Run the attach cell, wait for the output to render, then run "
                              "this cell.");

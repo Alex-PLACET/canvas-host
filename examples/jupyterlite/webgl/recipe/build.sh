@@ -17,7 +17,6 @@ emcmake cmake -S . -B build \
     -DCANVAS_HOST_BUILD_C_API=ON \
     -DCANVAS_HOST_BUILD_JS=ON \
     -DCANVAS_HOST_MINIFY=OFF \
-    -DCANVAS_HOST_JSPI=OFF \
     -DCANVAS_HOST_BUILD_TESTS=OFF
 
 emmake make -C build -j"${CPU_COUNT}" install
