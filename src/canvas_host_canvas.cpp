@@ -11,7 +11,6 @@
 #include <emscripten/html5.h>
 
 #include <cstddef>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -29,9 +28,8 @@ namespace canvas_host
 namespace
 {
 
-// The state queries below compile to plain JS functions taking C arguments, so
-// polling them never builds and evaluates a script. That matters most for
-// ready() and pixel_dimension(), which a render loop calls every frame.
+// The state queries below take C arguments and are polled every frame by ready()
+// and pixel_dimension().
 
 // Posts one control message, caching the channel per owner so repeated sends
 // reuse one BroadcastChannel instead of constructing one per message.
@@ -47,7 +45,6 @@ EM_JS(void, canvas_host_post_control, (const char* key, const char* channel_name
 // Installs the event-queue channel. Returns 0 on success, otherwise non-zero and
 // writes the reason into error_out. The queue is size-capped so a consumer that
 // stops polling cannot grow it without bound.
-// clang-format off
 EM_JS(int, ch_js_start_events, (const char* info_name, const char* owner, const char* id,
                                       const char* events_file, const char* channel_name,
                                       int capacity, char* error_out, int error_capacity), {
@@ -81,7 +78,6 @@ EM_JS(int, ch_js_start_events, (const char* info_name, const char* owner, const 
 
 // Registers the transferred OffscreenCanvas with Emscripten. Returns 0 on
 // success, otherwise non-zero and writes the reason into error_out.
-// clang-format off
 EM_JS(int, ch_js_register, (const char* global_name, const char* id, char* error_out, int capacity), {
     const set_error = message => {
         stringToUTF8(message, error_out, capacity);
@@ -127,10 +123,9 @@ EM_JS(void, canvas_host_info_error, (const char* info_name, const char* owner, c
 });
 
 // One query for both backing-store dimensions, so a resize reads them
-// consistently instead of racing two separate evals. canvas_first preserves the
-// worker path, which prefers the transferred OffscreenCanvas over the info
+// consistently. The transferred OffscreenCanvas (worker) wins over the info
 // object's reported size.
-EM_JS(void, canvas_host_info_pixel_size, (const char* info_name, const char* owner, const char* global_name, int canvas_first, int* out), {
+EM_JS(void, canvas_host_info_pixel_size, (const char* info_name, const char* owner, const char* global_name, int* out), {
     const canvas = () => {
         const globalName = UTF8ToString(global_name);
         return globalName && globalThis[globalName] ? globalThis[globalName] : null;
@@ -140,10 +135,9 @@ EM_JS(void, canvas_host_info_pixel_size, (const char* info_name, const char* own
         return raw && raw.owner === UTF8ToString(owner) ? raw : null;
     };
     const pick = source => source && source.width > 0 && source.height > 0 ? source : null;
-    const canvasFirst = canvas_first ? pick(canvas()) : null;
-    const chosen = canvasFirst || pick(info()) || (canvas_first ? null : pick(canvas()));
-    HEAPU32[out >>> 2] = chosen ? chosen.width : 0;
-    HEAPU32[(out >>> 2) + 1] = chosen ? chosen.height : 0;
+    const chosen = pick(canvas()) || pick(info());
+    HEAP32[out >>> 2] = chosen ? chosen.width : 0;
+    HEAP32[(out >>> 2) + 1] = chosen ? chosen.height : 0;
 });
 
 EM_JS(double, canvas_host_info_dpr, (const char* info_name, const char* owner), {
@@ -153,26 +147,27 @@ EM_JS(double, canvas_host_info_dpr, (const char* info_name, const char* owner), 
 });
 // clang-format on
 
-// Compiled into the module, so stopping never builds and evaluates a script at
-// run time (emscripten_run_script is eval, which a CSP without 'unsafe-eval'
-// rejects). Arguments arrive as C strings; the owner check is applied here
-// instead of through a generated expression.
+// Stops the canvas: posts the stop message, removes the OffscreenCanvas from
+// Module.GL, and drops the event file. The owner check keeps a stale handle from
+// tearing down a newer attach. Main-module linking only: as a side module,
+// Emscripten's dynamic linker evals EM_JS bodies at load time, which a CSP
+// without 'unsafe-eval' blocks.
 // clang-format off
 // clang-format would rewrite the JS body (operators, arrow functions).
 EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_name,
                                   const char* id, const char* info_name,
                                   const char* events_file, const char* control_key,
                                   const char* control_channel, const char* owner), {
+    const key = UTF8ToString(control_key);
+    const cached = globalThis[key];
+    delete globalThis[key];
     const infoName = UTF8ToString(info_name);
     const raw = globalThis[infoName];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
-    if (!info) return;
-
-    const key = UTF8ToString(control_key);
-    const control = globalThis[key] || new BroadcastChannel(UTF8ToString(control_channel));
+    if (!info) { if (cached) cached.close(); return; }
+    const control = cached || new BroadcastChannel(UTF8ToString(control_channel));
     control.postMessage(JSON.parse(UTF8ToString(stop_json)));
     control.close();
-    delete globalThis[key];
 
     const canvasId = UTF8ToString(id);
     const globalName = UTF8ToString(global_name);
@@ -198,61 +193,6 @@ EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_nam
 // clang-format on
 
 } // namespace
-
-// EM_JS compiles the JS into the module but exports only an env *import*, which
-// a JIT side module cannot resolve through the dynamic linker. These thin C++
-// wrappers give the side module a real wasm export to call.
-namespace detail
-{
-
-bool canvas_info_ready(std::string_view info_name,
-                       std::string_view owner,
-                       std::string_view global_name)
-{
-    const std::string name(info_name);
-    const std::string own(owner);
-    const std::string global(global_name);
-    return canvas_host_info_ready(name.c_str(), own.c_str(), global.c_str()) != 0;
-}
-
-bool canvas_info_has_error(std::string_view info_name, std::string_view owner)
-{
-    const std::string name(info_name);
-    const std::string own(owner);
-    return canvas_host_info_has_error(name.c_str(), own.c_str()) != 0;
-}
-
-std::string canvas_info_error(std::string_view info_name, std::string_view owner)
-{
-    std::array<char, 256> buffer{};
-    const std::string name(info_name);
-    const std::string own(owner);
-    canvas_host_info_error(
-        name.c_str(), own.c_str(), buffer.data(), static_cast<int>(buffer.size()));
-    return std::string(buffer.data());
-}
-
-double canvas_info_dpr(std::string_view info_name, std::string_view owner)
-{
-    const std::string name(info_name);
-    const std::string own(owner);
-    return canvas_host_info_dpr(name.c_str(), own.c_str());
-}
-
-void canvas_info_pixel_size(std::string_view info_name,
-                            std::string_view owner,
-                            std::string_view global_name,
-                            bool canvas_first,
-                            std::array<int, 2>& out)
-{
-    canvas_host_info_pixel_size(std::string(info_name).c_str(),
-                                std::string(owner).c_str(),
-                                std::string(global_name).c_str(),
-                                canvas_first ? 1 : 0,
-                                out.data());
-}
-
-} // namespace detail
 
 std::ostream* Canvas::log_stream() const { return m_log_stream; }
 
@@ -370,7 +310,7 @@ double Canvas::device_pixel_ratio() const
     if (m_mode == Mode::MainThreadApp && !m_id.empty())
     {
         const std::string info_name = detail::info_global(m_id);
-        const double ratio = detail::canvas_info_dpr(info_name, m_owner);
+        const double ratio = canvas_host_info_dpr(info_name.c_str(), m_owner.c_str());
         if (ratio > 0)
         {
             return ratio;
@@ -394,8 +334,7 @@ bool Canvas::ready() const
     // Worker canvases are only ready once the browser has stored the
     // OffscreenCanvas, so the global is checked alongside the info object.
     const std::string info_name = detail::info_global(m_id);
-    const bool require_global = m_mode == Mode::WorkerOffscreen;
-    return detail::canvas_info_ready(info_name, m_owner, require_global ? m_global_name : "");
+    return canvas_host_info_ready(info_name.c_str(), m_owner.c_str(), m_global_name.c_str()) != 0;
 }
 
 bool Canvas::has_error() const
@@ -405,7 +344,7 @@ bool Canvas::has_error() const
         return false;
     }
     const std::string info_name = detail::info_global(m_id);
-    return detail::canvas_info_has_error(info_name, m_owner);
+    return canvas_host_info_has_error(info_name.c_str(), m_owner.c_str()) != 0;
 }
 
 std::string Canvas::error() const
@@ -414,7 +353,12 @@ std::string Canvas::error() const
     {
         return std::string(detail::kUnknownError);
     }
-    const std::string message = detail::canvas_info_error(detail::info_global(m_id), m_owner);
+    std::array<char, 256> buffer{};
+    canvas_host_info_error(detail::info_global(m_id).c_str(),
+                           m_owner.c_str(),
+                           buffer.data(),
+                           static_cast<int>(buffer.size()));
+    const std::string message(buffer.data());
     return message.empty() ? std::string(detail::kUnknownError) : message;
 }
 
@@ -602,10 +546,6 @@ void Canvas::stop_frame_loop()
 bool Canvas::frame_tick(double, void* user)
 {
     auto* loop = static_cast<FrameLoop*>(user);
-    if (!loop)
-    {
-        return false;
-    }
 
     bool keep_running = false;
     if (loop->owner)
@@ -685,8 +625,8 @@ int Canvas::pixel_dimension(int index, int fallback) const
         return fallback;
     }
     std::array<int, 2> size{0, 0};
-    detail::canvas_info_pixel_size(
-        detail::info_global(m_id), m_owner, m_global_name, m_mode == Mode::WorkerOffscreen, size);
+    canvas_host_info_pixel_size(
+        detail::info_global(m_id).c_str(), m_owner.c_str(), m_global_name.c_str(), size.data());
     return size[static_cast<std::size_t>(index)] > 0 ? size[static_cast<std::size_t>(index)]
                                                      : fallback;
 }

@@ -14,6 +14,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -27,9 +28,6 @@ int test_live_frame_loops(void);
 void test_reset_frame(void);
 
 const char* test_last_html(void);
-const char* test_last_script(void);
-const char* test_script_at(int index);
-int test_script_count(void);
 const char* test_em_js_at(int index);
 int test_em_js_count(void);
 const char* test_em_js_call_arg(int call, int arg);
@@ -49,7 +47,6 @@ extern int test_webgl_make_current_result;
 
 TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
 
     canvas_host::WorkerConfig worker;
@@ -77,7 +74,8 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
     REQUIRE(canvas.ready());
     REQUIRE_NOTHROW(canvas.require_ready());
     REQUIRE_NOTHROW(canvas.register_canvas());
-    REQUIRE(contains(test_last_em_js(), "Module.GL.offscreenCanvases"));
+    REQUIRE(
+        std::string_view(test_em_js_at(test_em_js_count() - 1)).starts_with("ch_js_register\n"));
 
     const int context = canvas_host::create_webgl2_context(canvas);
     REQUIRE(context == 42);
@@ -113,7 +111,6 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
     REQUIRE(contains(test_last_em_js(), "\"target\":\"cpp-worker\""));
     REQUIRE(contains(test_last_em_js(), "\"type\":\"plot\""));
 
-    test_script_int_result = 0;
     test_reset();
 
     canvas_host::MainConfig app;
@@ -198,6 +195,18 @@ TEST_CASE("C++ wrapper manages a worker canvas", "[canvas_host]")
     REQUIRE(emoji == "\"\\ud83d\\ude00\"");
 }
 
+TEST_CASE("Script JSON escaping preserves dense and mixed text", "[canvas_host]")
+{
+    const auto value = canvas_host::nl::json{{"dense", std::string(4096, '<')},
+                                             {"mixed", "</script> \"quoted\" \\ \n \xC3\xA9 <"},
+                                             {"plain", "no HTML delimiters"}};
+    const std::string encoded = canvas_host::detail::json_for_script(value);
+    REQUIRE(encoded.find('<') == std::string::npos);
+    REQUIRE(canvas_host::nl::json::parse(encoded) == value);
+    REQUIRE(canvas_host::detail::json_for_script("") == "\"\"");
+    REQUIRE(canvas_host::detail::json_for_script("plain") == "\"plain\"");
+}
+
 TEST_CASE("C++ wrapper validates configuration and empty canvases", "[canvas_host]")
 {
     test_reset();
@@ -244,8 +253,6 @@ TEST_CASE("C++ wrapper validates configuration and empty canvases", "[canvas_hos
 
 TEST_CASE("C++ wrapper writes WebGL diagnostics to the configured stream", "[canvas_host]")
 {
-    test_webgl_create_result = 42;
-    test_webgl_make_current_result = 0;
     test_reset();
 
     canvas_host::WorkerConfig worker;
@@ -268,16 +275,12 @@ TEST_CASE("C++ wrapper writes WebGL diagnostics to the configured stream", "[can
     REQUIRE(canvas_host::create_webgl2_context(canvas) == 0);
     REQUIRE(test_webgl_destroyed);
     REQUIRE(contains(log.str(), "could not make the WebGL2 context current"));
-
-    test_script_int_result = 0;
-    test_webgl_create_result = 42;
-    test_webgl_make_current_result = 0;
 }
 
 TEST_CASE("C++ wrapper stops a canvas when it is destroyed", "[canvas_host]")
 {
-    test_script_int_result = 1;
     test_reset();
+    test_script_int_result = 1;
 
     {
         canvas_host::WorkerConfig worker;
@@ -298,7 +301,6 @@ TEST_CASE("C++ wrapper stops a canvas when it is destroyed", "[canvas_host]")
     REQUIRE(test_em_js_arg_count() == 8);
     REQUIRE(contains(test_em_js_arg_at(2), "raii"));
     REQUIRE(contains(test_em_js_arg_at(3), "__canvas_host_info_raii"));
-    REQUIRE(contains(test_last_em_js(), "canvas_host_teardown"));
 }
 
 TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_host]")
@@ -324,8 +326,8 @@ TEST_CASE("C++ wrapper supports hidden attachment and display hooks", "[canvas_h
 
 TEST_CASE("C++ wrapper can stop explicitly and still be destroyed safely", "[canvas_host]")
 {
-    test_script_int_result = 1;
     test_reset();
+    test_script_int_result = 1;
 
     canvas_host::WorkerConfig worker;
     worker.canvas_id = "explicit-stop";
@@ -340,8 +342,8 @@ TEST_CASE("C++ wrapper can stop explicitly and still be destroyed safely", "[can
 
 TEST_CASE("C++ wrapper rejects malformed event JSON", "[canvas_host]")
 {
-    test_script_int_result = 1;
     test_reset();
+    test_script_int_result = 1;
 
     canvas_host::WorkerConfig worker;
     worker.canvas_id = "bad-json";
@@ -362,7 +364,6 @@ TEST_CASE("C++ wrapper rejects malformed event JSON", "[canvas_host]")
 
 TEST_CASE("C++ wrapper exposes the canvas selector", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
 
     canvas_host::WorkerConfig worker;
@@ -376,7 +377,6 @@ TEST_CASE("C++ wrapper exposes the canvas selector", "[canvas_host]")
 
 TEST_CASE("C++ wrapper runs a frame callback until it returns false", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -403,7 +403,6 @@ TEST_CASE("C++ wrapper runs a frame callback until it returns false", "[canvas_h
 
 TEST_CASE("C++ wrapper stops the frame loop when the canvas stops", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -432,7 +431,6 @@ TEST_CASE("C++ wrapper stops the frame loop when the canvas stops", "[canvas_hos
 
 TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -446,7 +444,6 @@ TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]"
 
 TEST_CASE("Restarting the frame loop runs one callback per frame", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -483,7 +480,6 @@ TEST_CASE("Restarting the frame loop runs one callback per frame", "[canvas_host
 
 TEST_CASE("A destroyed canvas ends its frame loop", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -506,7 +502,6 @@ TEST_CASE("A destroyed canvas ends its frame loop", "[canvas_host]")
 
 TEST_CASE("Moving a canvas moves its frame loop", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -533,7 +528,6 @@ TEST_CASE("Moving a canvas moves its frame loop", "[canvas_host]")
 
 TEST_CASE("A frame callback can stop its own loop", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
     test_reset_frame();
 
@@ -560,8 +554,8 @@ TEST_CASE("A frame callback can stop its own loop", "[canvas_host]")
 
 TEST_CASE("A stopped canvas rejects new work", "[canvas_host]")
 {
-    test_script_int_result = 1;
     test_reset();
+    test_script_int_result = 1;
     test_reset_frame();
 
     canvas_host::WorkerConfig worker;
@@ -573,25 +567,19 @@ TEST_CASE("A stopped canvas rejects new work", "[canvas_host]")
     REQUIRE_THROWS_AS(canvas.send(canvas_host::nl::json{{"type", "x"}}), std::runtime_error);
     REQUIRE_THROWS_AS(canvas.register_canvas(), std::runtime_error);
     REQUIRE_THROWS_AS(canvas.start_frame_loop([] { return true; }), std::runtime_error);
-
-    test_script_int_result = 0;
 }
 
 TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
 
     canvas_host::WorkerConfig config;
     config.canvas_id = "same-id";
     auto canvas = canvas_host::attach_worker(config);
-    const std::string first_install = test_last_em_js();
     // Argument 1 of the install call is the owner token for this attach.
     const std::string first_install_owner =
         test_em_js_call_count() > 0 ? test_em_js_call_arg(test_em_js_call_count() - 1, 1) : "";
 
-    // Reattaching stops the old canvas, whose teardown no longer records a
-    // script, so the only new script is the new attach's status listener.
     canvas = canvas_host::attach_worker(config);
     // The new attach installs its status listener before the old canvas is torn
     // down, so find the newest install record rather than assuming it is last.
@@ -606,7 +594,6 @@ TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]"
         }
     }
     REQUIRE_FALSE(second_install.empty());
-    REQUIRE(second_install != first_install);
 
     // The owner token is argument 1 of the compiled install call.
     std::string second;
@@ -633,7 +620,6 @@ TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]"
 
 TEST_CASE("Main-thread canvases report the DPR published by the page", "[canvas_host]")
 {
-    test_script_int_result = 0;
     test_reset();
 
     canvas_host::MainConfig app;
@@ -641,7 +627,6 @@ TEST_CASE("Main-thread canvases report the DPR published by the page", "[canvas_
     app.factory = "createApp";
     auto canvas = canvas_host::attach_main(app);
 
-    REQUIRE(contains(test_last_em_js(), "'metrics'"));
     test_script_double_result = 1.5;
     REQUIRE(canvas.device_pixel_ratio() == 1.5);
     test_script_double_result = 0.0;

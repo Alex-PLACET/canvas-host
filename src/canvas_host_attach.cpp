@@ -9,6 +9,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace canvas_host
 {
@@ -18,10 +19,6 @@ namespace
 
 void display_canvas(const CanvasConfig& config, std::string_view owner, const nl::json& data)
 {
-    const std::string html = detail::canvas_html(config.canvas_id, config.width, config.height) +
-                             detail::status_html(config.canvas_id, config.status_text) +
-                             detail::bootstrap_script(data);
-
     // Install the status listener before emitting HTML so the browser cannot
     // post ready/error messages before the worker is listening.
     detail::install_status_listener(config.canvas_id, owner);
@@ -31,6 +28,11 @@ void display_canvas(const CanvasConfig& config, std::string_view owner, const nl
         {
             return;
         }
+        const std::string html =
+            detail::canvas_html(config.canvas_id, config.width, config.height) +
+            detail::status_html(config.canvas_id, config.status_text) +
+            detail::bootstrap_script(data);
+
         if (config.display_hook)
         {
             config.display_hook(html);
@@ -61,7 +63,7 @@ Canvas attach_worker(WorkerConfig config)
     }
     detail::validate_global_name(config.global_name, "global_name");
 
-    const std::string owner = detail::make_id("owner");
+    std::string owner = detail::make_id("owner");
 
     nl::json data;
     data["mode"] = "worker";
@@ -75,9 +77,9 @@ Canvas attach_worker(WorkerConfig config)
 
     display_canvas(config, owner, data);
     return Canvas(Canvas::Mode::WorkerOffscreen,
-                  config.canvas_id,
-                  owner,
-                  config.global_name,
+                  std::move(config.canvas_id),
+                  std::move(owner),
+                  std::move(config.global_name),
                   config.width,
                   config.height,
                   config.hidpi,
@@ -119,7 +121,7 @@ Canvas attach_main(MainConfig config)
         config.canvas_id = detail::make_id("canvas-app");
     }
 
-    const std::string owner = detail::make_id("owner");
+    std::string owner = detail::make_id("owner");
 
     nl::json data;
     data["mode"] = "main";
@@ -142,8 +144,8 @@ Canvas attach_main(MainConfig config)
 
     display_canvas(config, owner, data);
     return Canvas(Canvas::Mode::MainThreadApp,
-                  config.canvas_id,
-                  owner,
+                  std::move(config.canvas_id),
+                  std::move(owner),
                   {},
                   config.width,
                   config.height,

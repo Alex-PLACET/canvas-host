@@ -4,15 +4,17 @@
 // Minimal host-side WebGL declarations. The definitions live in fakes.cpp.
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
+typedef int EMSCRIPTEN_RESULT;
 #define EMSCRIPTEN_RESULT_SUCCESS 0
 
-typedef int EMSCRIPTEN_WEBGL_CONTEXT_HANDLE;
+typedef uintptr_t EMSCRIPTEN_WEBGL_CONTEXT_HANDLE;
 
 typedef struct EmscriptenWebGLContextAttributes
 {
@@ -29,8 +31,8 @@ typedef struct EmscriptenWebGLContextAttributes
 void emscripten_webgl_init_context_attributes(EmscriptenWebGLContextAttributes* attributes);
 EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_create_context(
     const char* target, const EmscriptenWebGLContextAttributes* attributes);
-int emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
-void emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
+EMSCRIPTEN_RESULT emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
+EMSCRIPTEN_RESULT emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context);
 
 void emscripten_request_animation_frame_loop(bool (*cb)(double time, void* userData),
                                              void* userData);

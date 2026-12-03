@@ -360,7 +360,8 @@ private:
     int pixel_dimension(int index, int fallback) const;
 
     /**
-     * @brief Report the frame loop stop flag and re-schedule.
+     * @brief Run one frame; returns false and frees the loop state once its
+     *        owner detached it or the callback returned false.
      *
      * Static so the animation frame callback can be a plain function pointer.
      *
@@ -427,7 +428,8 @@ Canvas attach_main(MainConfig config);
  * @param antialias Request antialiasing.
  * @param preserve_drawing_buffer Preserve the drawing buffer.
  * @return An Emscripten WebGL context handle, or 0 on context creation failure.
- * @throws std::runtime_error When the canvas is empty or registration fails.
+ * @throws std::runtime_error When register_canvas() throws (stopped,
+ *         main-thread, or not-ready canvas).
  */
 int create_webgl2_context(const Canvas& canvas,
                           bool alpha = false,

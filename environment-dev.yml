@@ -16,5 +16,5 @@ dependencies:
   - nodejs>=20
   - esbuild
   # Development tools
-  - clang-tools
+  - clang-tools=23
   - git

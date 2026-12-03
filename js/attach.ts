@@ -124,14 +124,22 @@ namespace CanvasHostRuntime {
         if (app === null || (typeof app !== "object" && typeof app !== "function")) {
             throw new Error("application factory must return an object");
         }
+        if (instance.closed) {
+            // The closer ran while the factory was pending, so it could not
+            // stop this app itself.
+            await app.stop?.();
+            throw new Error("canvas-host: attach cancelled");
+        }
         instance.app = app;
-        ensureOpen(instance);
         instance.appGlobal = config.appGlobal || DEFAULT_APP_GLOBAL;
         setGlobal(instance.appGlobal, instance.app);
 
         if (config.controlHandler) {
-            instance.controlHandler =
-                root[config.controlHandler] as ControlHandler;
+            const handler = root[config.controlHandler];
+            if (typeof handler !== "function") {
+                throw new Error(`control handler not found: ${config.controlHandler}`);
+            }
+            instance.controlHandler = handler as ControlHandler;
         }
 
         if (config.start) {
@@ -157,15 +165,24 @@ namespace CanvasHostRuntime {
         }
 
         if (config.onStart) {
-            const onStart = root[config.onStart] as StartCallback | undefined;
-            await onStart?.(instance.app, info);
+            const onStart = root[config.onStart];
+            if (typeof onStart !== "function") {
+                throw new Error(`start callback not found: ${config.onStart}`);
+            }
+            await (onStart as StartCallback)(instance.app, info);
             ensureOpen(instance);
         }
 
-        while (instance.pending.length) {
+        // Drain by index to avoid shifting the remaining queue after each message.
+        for (let index = 0; index < instance.pending.length; index += 1) {
             ensureOpen(instance);
-            await handleControlMessage(instance, instance.pending.shift()!);
+            try {
+                await handleControlMessage(instance, instance.pending[index]);
+            } catch (error) {
+                setError(instance, error);
+            }
         }
+        instance.pending.length = 0;
 
         ensureOpen(instance);
         instance.started = true;
@@ -175,13 +192,19 @@ namespace CanvasHostRuntime {
     }
 
     export async function attach(config: CanvasHostConfig): Promise<CanvasHostHandle> {
-        validateConfig(config);
-        const { id } = config;
-        const element = document.getElementById(id);
-        if (!element || element.tagName?.toUpperCase() !== "CANVAS") {
-            throw new Error(`canvas element not found: ${id}`);
+        const id = typeof config?.id === "string" ? config.id : "";
+        let canvas: HTMLCanvasElement;
+        try {
+            validateConfig(config);
+            const element = document.getElementById(id);
+            if (!element || element.tagName?.toUpperCase() !== "CANVAS") {
+                throw new Error(`canvas element not found: ${id}`);
+            }
+            canvas = element as HTMLCanvasElement;
+        } catch (error) {
+            reportError(id, error, config?.owner);
+            throw error;
         }
-        const canvas = element as HTMLCanvasElement;
         const attempt = (attempts.get(id) ?? 0) + 1;
         attempts.set(id, attempt);
 
@@ -191,15 +214,6 @@ namespace CanvasHostRuntime {
         const { width, height } = config;
         const pixelWidth = Math.round(width * dpr);
         const pixelHeight = Math.round(height * dpr);
-
-        Object.assign(canvas.style, {
-            width: `${width}px`,
-            height: `${height}px`,
-            maxWidth: "none"
-        });
-        canvas.width = pixelWidth;
-        canvas.height = pixelHeight;
-        canvas.tabIndex = 0;
 
         let instance: CanvasHostInstance | undefined;
         try {
@@ -216,14 +230,22 @@ namespace CanvasHostRuntime {
             }
             ensureLatest(id, attempt);
 
+            Object.assign(canvas.style, {
+                width: `${width}px`,
+                height: `${height}px`,
+                maxWidth: "none"
+            });
+            canvas.width = pixelWidth;
+            canvas.height = pixelHeight;
+            canvas.tabIndex = 0;
+
             if (config.mode === "worker" && config.globalName) {
-                const conflict = [...instances.values()].find(
-                    other => other.globalName === config.globalName
-                );
-                if (conflict) {
-                    throw new Error(
-                        `canvas-host: globalName already in use: ${config.globalName}`
-                    );
+                for (const other of instances.values()) {
+                    if (other.globalName === config.globalName) {
+                        throw new Error(
+                            `canvas-host: globalName already in use: ${config.globalName}`
+                        );
+                    }
                 }
             }
 
@@ -258,17 +280,18 @@ namespace CanvasHostRuntime {
             }
             return await attachMain(instance, config, pixelWidth, pixelHeight, dpr);
         } catch (error) {
+            // Closed: the closer already stopped the app. Attempt changed: a
+            // newer attach replaced this one.
+            if (instance?.closed || attempts.get(id) !== attempt) {
+                throw error;
+            }
             if (instance) {
+                closeInstance(instance);
                 try {
                     await instance.app?.stop?.();
                 } catch (ignored) {}
-                if (instance.closed) {
-                    // Stopped or replaced while attaching: not a failure.
-                    throw error;
-                }
-                closeInstance(instance);
             }
-            reportError(typeof config?.id === "string" ? config.id : "", error, config.owner);
+            reportError(id, error, config.owner);
             throw error;
         }
     }

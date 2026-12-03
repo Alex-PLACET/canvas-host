@@ -5,11 +5,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${HERE}"
 
-PREFIX="${XEUS_CPP_PREFIX:-${HERE}/.deps/wasm-host}"
+PREFIX="${XEUS_CPP_HOST_PREFIX:-${HERE}/.deps/wasm-host}"
 
 if [[ ! -d "${PREFIX}/share/jupyter/kernels" ]]; then
     echo "error: xeus-cpp WebGL kernel not found in ${PREFIX}" >&2
-    echo "       Run ./build_kernel.sh first or set XEUS_CPP_PREFIX." >&2
+    echo "       Run ./build_kernel.sh first or set XEUS_CPP_HOST_PREFIX." >&2
     exit 1
 fi
 

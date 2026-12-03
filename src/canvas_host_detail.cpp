@@ -55,9 +55,8 @@ std::string html_escape(std::string_view text)
     return result;
 }
 
-// The status listener records readiness and errors reported by the page. It is
-// compiled rather than generated so install/remove never build and evaluate a
-// script.
+// The status listener records the readiness, error and metrics messages the page
+// reports by writing them onto the info object.
 // clang-format off
 EM_JS(void, canvas_host_install_status_listener, (const char* info_name, const char* owner,
                                                   const char* id, const char* channel_name), {
@@ -129,9 +128,29 @@ std::string make_id(std::string_view prefix)
 std::string json_for_script(const nl::json& value)
 {
     std::string text = value.dump(-1, ' ', true);
-    for (std::size_t pos = text.find('<'); pos != std::string::npos; pos = text.find('<', pos))
+    const std::size_t first = text.find('<');
+    if (first == std::string::npos)
     {
-        text.replace(pos, 1, "\\u003c");
+        return text;
+    }
+    const auto count = std::count(text.begin() + first, text.end(), '<');
+
+    // Expand once and fill backwards instead of shifting the tail for every '<'.
+    std::size_t source = text.size();
+    text.resize(source + 5 * static_cast<std::size_t>(count));
+    std::size_t destination = text.size();
+    while (source > first)
+    {
+        const char c = text[--source];
+        if (c == '<')
+        {
+            destination -= 6;
+            std::copy_n("\\u003c", 6, text.begin() + destination);
+        }
+        else
+        {
+            text[--destination] = c;
+        }
     }
     return text;
 }

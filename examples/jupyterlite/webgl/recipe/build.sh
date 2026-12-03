@@ -2,9 +2,6 @@
 # Build the canvas-host wasm package and its JupyterLite side module.
 set -euxo pipefail
 
-export SYSROOT_PATH="${EMSCRIPTEN_FORGE_EMSDK_DIR}/upstream/emscripten/cache/sysroot"
-export CXXFLAGS="${CXXFLAGS:-} -fPIC"
-
 # TypeScript 7 is installed through the local npm lockfile.
 (cd js && npm ci)
 
@@ -13,7 +10,6 @@ emcmake cmake -S . -B build \
     -DCMAKE_INSTALL_PREFIX="${PREFIX}" \
     -DCMAKE_FIND_ROOT_PATH="${PREFIX}" \
     -DCMAKE_PREFIX_PATH="${PREFIX}" \
-    -DSYSROOT_PATH="${SYSROOT_PATH}" \
     -DCANVAS_HOST_BUILD_C_API=ON \
     -DCANVAS_HOST_BUILD_JS=ON \
     -DCANVAS_HOST_MINIFY=OFF \

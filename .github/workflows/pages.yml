@@ -12,6 +12,7 @@ on:
       - "js/**"
       - "cmake/**"
       - "CMakeLists.txt"
+      - "VERSION"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -34,23 +35,20 @@ jobs:
         with:
           micromamba-version: latest
           init-shell: bash
-      - name: Cache wasm environments and xeus-cpp source
+      - name: Cache wasm environments
         uses: actions/cache@v4
         with:
           path: |
             examples/jupyterlite/webgl/.deps/wasm-build
             examples/jupyterlite/webgl/.deps/wasm-host
-            examples/jupyterlite/webgl/.deps/xeus-cpp
             examples/jupyterlite/webgl/.deps/rattler-cache
           key: pages-wasm-${{ runner.os }}-${{ hashFiles('examples/jupyterlite/webgl/environment*.yml', 'examples/jupyterlite/webgl/build_kernel.sh') }}
       - name: Create JupyterLite environment
         shell: bash -el {0}
         run: |
-          if [[ ! -d examples/jupyterlite/webgl/.deps/jupyterlite ]]; then
-            micromamba create -y \
-              -p "$PWD/examples/jupyterlite/webgl/.deps/jupyterlite" \
-              -f examples/jupyterlite/webgl/environment.yml
-          fi
+          micromamba create -y \
+            -p "$PWD/examples/jupyterlite/webgl/.deps/jupyterlite" \
+            -f examples/jupyterlite/webgl/environment.yml
       - name: Build xeus-cpp and canvas-host
         shell: bash -el {0}
         working-directory: examples/jupyterlite/webgl

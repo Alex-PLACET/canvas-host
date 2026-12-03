@@ -1,4 +1,4 @@
-# Host tests, formatting/typechecking, and the Emscripten build matrix.
+# Host tests, formatting/typechecking, and the Emscripten 6 build.
 
 name: CI
 
@@ -46,12 +46,9 @@ jobs:
 
   emscripten:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - channel: https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x
-            version: 6.0.8
+    env:
+      EMSCRIPTEN_CHANNEL: https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x
+      EMSCRIPTEN_VERSION: 6.0.8
     steps:
       - uses: actions/checkout@v7
       - uses: mamba-org/setup-micromamba@v2
@@ -62,12 +59,12 @@ jobs:
         shell: bash -el {0}
         run: |
           micromamba create -y -p "$PWD/.deps/wasm-build" \
-            -c "${{ matrix.channel }}" -c conda-forge \
-            "emscripten_emscripten-wasm32=${{ matrix.version }}" \
+            -c "$EMSCRIPTEN_CHANNEL" -c conda-forge \
+            "emscripten_emscripten-wasm32=$EMSCRIPTEN_VERSION" \
             cmake nodejs esbuild
           micromamba create -y -p "$PWD/.deps/wasm-host" \
             --platform=emscripten-wasm32 \
-            -c "${{ matrix.channel }}" -c conda-forge \
+            -c "$EMSCRIPTEN_CHANNEL" -c conda-forge \
             xeus nlohmann_json
       - name: Install JavaScript dependencies
         shell: bash -el {0}
@@ -80,10 +77,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_FIND_ROOT_PATH="$PWD/.deps/wasm-host" \
             -DCMAKE_PREFIX_PATH="$PWD/.deps/wasm-host" \
-            -DSYSROOT_PATH="$PWD/.deps/wasm-build/opt/emsdk/upstream/emscripten/cache/sysroot" \
             -DCANVAS_HOST_BUILD_C_API=ON \
-            -DCANVAS_HOST_BUILD_JS=ON \
-            -DCANVAS_HOST_BUILD_TESTS=OFF
+            -DCANVAS_HOST_BUILD_JS=ON
       - name: Build
         shell: bash -el {0}
         run: |

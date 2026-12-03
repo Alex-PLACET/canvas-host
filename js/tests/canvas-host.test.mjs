@@ -914,6 +914,14 @@ test("concurrent attaches with one id keep a single instance", async () => {
     const id = "concurrent";
     const canvas = addCanvas(id);
     let stops = 0;
+    const errors = [];
+    const status = new BroadcastChannel("canvas-host-status");
+    status.onmessage = event => {
+        if (event.data?.target === id && event.data?.type === "error") {
+            errors.push(event.data);
+        }
+    };
+    status.start?.();
 
     globalThis.__test_factory_slowstop = () => ({
         stop: () => delay(10).then(() => {
@@ -955,6 +963,314 @@ test("concurrent attaches with one id keep a single instance", async () => {
     assert.equal(CanvasHost.list().filter(x => x === id).length, 1);
     assert.equal((canvas.listeners.get("pointerdown") ?? []).length, 1);
     assert.equal(stops, 1);
+    assert.doesNotMatch(statusText(id), /Canvas failed/);
+    assert.deepEqual(errors, []);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    status.close();
+});
+
+test("stop during start stops the app once", async () => {
+    const id = "stop-during-start";
+    addCanvas(id);
+    let releaseStart;
+    let stops = 0;
+
+    globalThis.__test_factory = () => ({
+        start() {
+            return new Promise(resolve => {
+                releaseStart = resolve;
+            });
+        },
+        stop() {
+            stops += 1;
+        }
+    });
+
+    const attaching = CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory",
+        start: "start"
+    });
+
+    await waitFor(() => typeof releaseStart === "function");
+    CanvasHost.stop(id);
+    releaseStart();
+
+    await assert.rejects(attaching, /cancelled/);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    assert.equal(stops, 1);
+});
+
+test("overlapping stops stop the app once", async () => {
+    const id = "double-stop";
+    addCanvas(id);
+    let stops = 0;
+
+    globalThis.__test_factory = () => ({
+        stop: () => delay(10).then(() => {
+            stops += 1;
+        })
+    });
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    CanvasHost.send(id, { type: "stop" });
+    assert.throws(() => CanvasHost.send(id, { type: "stop" }), /unknown canvas/);
+    await waitFor(() => stops === 1);
+    await delay(20);
+    assert.equal(stops, 1);
+});
+
+test("attach to a missing canvas reports the error to the kernel", async () => {
+    await withSilencedErrors(async () => {
+        const id = "missing-element-reported";
+        const errors = [];
+        const status = new BroadcastChannel("canvas-host-status-o-x");
+        status.onmessage = event => {
+            if (event.data?.type === "error") {
+                errors.push(event.data);
+            }
+        };
+        status.start?.();
+
+        await assert.rejects(
+            CanvasHost.attach({ mode: "main", id, width: 10, height: 10, factory: "f", owner: "o-x" }),
+            /not found/
+        );
+        await waitFor(() => errors.length === 1);
+        assert.equal(errors[0].target, id);
+        assert.match(errors[0].message, /not found/);
+        status.close();
+    });
+});
+
+test("non-object control messages are ignored", async () => {
+    const id = "non-object-control";
+    addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    const control = new BroadcastChannel("canvas-host-control");
+    control.postMessage("stop");
+    await delay(20);
+    assert.ok(CanvasHost.get(id));
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    control.close();
+});
+
+test("a failing queued message does not abort attach", async () => {
+    await withSilencedErrors(async () => {
+        const id = "queued-failure";
+        addCanvas(id);
+        let resolveFactory;
+        let handled = 0;
+        const errors = [];
+        const status = new BroadcastChannel("canvas-host-status");
+        status.onmessage = event => {
+            if (event.data?.target === id && event.data?.type === "error") {
+                errors.push(event.data);
+            }
+        };
+        status.start?.();
+
+        globalThis.__test_factory = () => new Promise(resolve => {
+            resolveFactory = () => resolve({
+                handleCanvasMessage() {
+                    handled += 1;
+                    throw new Error("handler exploded");
+                }
+            });
+        });
+
+        const attaching = CanvasHost.attach({
+            mode: "main",
+            id,
+            width: 100,
+            height: 50,
+            factory: "__test_factory"
+        });
+
+        await waitFor(() => typeof resolveFactory === "function");
+        CanvasHost.send(id, { type: "bad" });
+        resolveFactory();
+
+        await attaching;
+        assert.equal(handled, 1);
+        assert.equal(CanvasHost.get(id).started, true);
+        await waitFor(() => errors.length === 1);
+        assert.match(errors[0].message, /handler exploded/);
+
+        CanvasHost.stop(id);
+        await waitFor(() => CanvasHost.get(id) === undefined);
+        status.close();
+    });
+});
+
+test("missing control handler fails the attach", async () => {
+    await withSilencedErrors(async () => {
+        const id = "missing-control-handler";
+        addCanvas(id);
+        globalThis.__test_factory = () => ({});
+
+        await assert.rejects(
+            CanvasHost.attach({
+                mode: "main",
+                id,
+                width: 100,
+                height: 50,
+                factory: "__test_factory",
+                controlHandler: "__nope"
+            }),
+            /control handler not found/
+        );
+        assert.equal(CanvasHost.get(id), undefined);
+    });
+});
+
+test("events report the dpr from setCanvasMetrics", async () => {
+    const id = "event-dpr";
+    addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    const channel = new MessageChannel();
+    CanvasHost.setEventPort(id, channel.port1);
+    const eventPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("event was not delivered")), 2000);
+        channel.port2.onmessage = event => {
+            clearTimeout(timer);
+            resolve(event.data);
+        };
+        channel.port2.start();
+    });
+
+    CanvasHost.setCanvasMetrics(id, 300, 200, 2);
+    document.getElementById(id).dispatchEvent(pointerEvent("pointermove", {
+        clientX: 20,
+        clientY: 10
+    }));
+
+    const data = await eventPromise;
+    assert.equal(data.dpr, 2);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    channel.port2.close();
+});
+
+test("wheel, keypress, and focus payloads keep their fields", async () => {
+    const id = "payload-shape";
+    const canvas = addCanvas(id);
+    globalThis.__test_factory = () => ({});
+
+    await CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+
+    const channel = new MessageChannel();
+    CanvasHost.setEventPort(id, channel.port1);
+    const received = [];
+    channel.port2.onmessage = event => received.push(event.data);
+    channel.port2.start();
+
+    canvas.dispatchEvent(pointerEvent("wheel", {
+        clientX: 20,
+        clientY: 10,
+        deltaX: 1.5,
+        deltaY: -2.5,
+        deltaMode: 1,
+        ctrlKey: true
+    }));
+    canvas.dispatchEvent(keyboardEvent("keypress", {
+        key: "a",
+        code: "KeyA",
+        keyCode: 97,
+        charCode: 97,
+        shiftKey: true
+    }));
+    canvas.dispatchEvent({ type: "focus" });
+
+    await waitFor(() => received.length === 3);
+    const [wheel, keypress, focus] = received;
+    assert.deepEqual(
+        [wheel.type, wheel.dx, wheel.dy, wheel.deltaMode, wheel.ctrl, wheel.x, wheel.deviceX],
+        ["wheel", 1.5, -2.5, 1, true, 10, 20]
+    );
+    assert.deepEqual(
+        [keypress.type, keypress.key, keypress.code, keypress.keyCode, keypress.charCode,
+         keypress.shift, keypress.repeat],
+        ["keypress", "a", "KeyA", 97, 97, true, false]
+    );
+    assert.deepEqual([focus.type, focus.target], ["focus", id]);
+    assert.ok(focus.eventTime > 0);
+
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+    channel.port2.close();
+});
+
+test("messages queued by a draining handler run before start completes", async () => {
+    const id = "queued-during-drain";
+    addCanvas(id);
+    let resolveFactory;
+    const seen = [];
+
+    globalThis.__test_factory = () => new Promise(resolve => {
+        resolveFactory = () => resolve({
+            handleCanvasMessage(message) {
+                seen.push(message.type);
+                if (message.type === "first") {
+                    CanvasHost.send(id, { type: "chained" });
+                }
+            }
+        });
+    });
+
+    const attaching = CanvasHost.attach({
+        mode: "main",
+        id,
+        width: 100,
+        height: 50,
+        factory: "__test_factory"
+    });
+    await waitFor(() => typeof resolveFactory === "function");
+    CanvasHost.send(id, { type: "first" });
+    resolveFactory();
+    await attaching;
+
+    assert.deepEqual(seen, ["first", "chained"]);
+    assert.equal(CanvasHost.get(id).started, true);
 
     CanvasHost.stop(id);
     await waitFor(() => CanvasHost.get(id) === undefined);

@@ -14,9 +14,7 @@ dependencies:
   # Keeps the nlohmann ABI aligned with xeus.
   - nlohmann_json-abi
   # LLVM, Clang, and LLD toolchain that CppInterOp v2 builds against.
-  - llvm-static
-  - clangdev-static
-  - lld-static
-  - clang-interpreter-static
-  # Built by build_kernel.sh from the local recipe and channel.
-  - canvas-host
+  - llvm-static 23.*
+  - clangdev-static 23.*
+  - lld-static 23.*
+  - clang-interpreter-static 23.*

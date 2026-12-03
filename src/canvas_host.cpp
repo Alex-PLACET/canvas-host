@@ -42,14 +42,13 @@ namespace
 std::string g_last_error;
 
 constexpr std::string_view kErrorPrefix = canvas_host::detail::kErrorPrefix;
-constexpr std::string_view kUnknownError = "unknown error";
+constexpr std::string_view kUnknownError = canvas_host::detail::kUnknownError;
 constexpr std::string_view kCanvasNullError = "canvas-host: canvas is NULL";
 constexpr std::string_view kWebGL2ContextError = "canvas-host: could not create a WebGL2 context";
 constexpr std::string_view kEventBufferNullError = "canvas-host: event buffer is NULL or empty";
 constexpr std::string_view kJsonNullError = "canvas-host: JSON message is NULL or empty";
 constexpr std::string_view kInvalidStartArgsPrefix = "canvas-host: invalid start_args[";
 constexpr std::string_view kInvalidOptionsPrefix = "canvas-host: invalid options_json: ";
-constexpr double kDefaultDevicePixelRatio = 1.0;
 
 std::string prefixed_error(std::string_view message)
 {
@@ -159,6 +158,7 @@ canvas_host::MainConfig make_main_config(const canvas_host_main_config* config)
     }
 
     copy_canvas_config(result, *config);
+    result.hidpi = config->hidpi != 0;
     result.display = config->hidden == 0;
     copy_string(result.script, config->script);
     copy_string(result.factory, config->factory);
@@ -234,6 +234,7 @@ canvas_host_main_config canvas_host_main_config_default(void)
     config.start_return_type = canvas_host::default_start_return_type;
     config.app_global = canvas_host::default_app_global;
     config.status_text = canvas_host::default_application_status_text;
+    config.hidpi = 1;
     return config;
 }
 
@@ -299,7 +300,8 @@ int canvas_host_pixel_height(const canvas_host_canvas* canvas)
 
 double canvas_host_device_pixel_ratio(const canvas_host_canvas* canvas)
 {
-    return canvas ? canvas->canvas.device_pixel_ratio() : kDefaultDevicePixelRatio;
+    return canvas ? canvas->canvas.device_pixel_ratio()
+                  : canvas_host::detail::kDefaultDevicePixelRatio;
 }
 
 int canvas_host_ready(const canvas_host_canvas* canvas)
@@ -448,6 +450,10 @@ int canvas_host_send_json(canvas_host_canvas* canvas, const char* json)
 
 void canvas_host_stop(canvas_host_canvas* canvas)
 {
+    if (!canvas)
+    {
+        return;
+    }
     canvas_operation(canvas, [&] { canvas->canvas.stop(); });
 }
 

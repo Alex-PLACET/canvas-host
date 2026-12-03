@@ -84,6 +84,7 @@ typedef struct canvas_host_main_config
     const char* options_json; /**< Optional JSON object merged into the factory options. */
     const char* status_text;  /**< Optional text shown below the canvas. */
     int hidden;               /**< Non-zero to skip displaying the canvas HTML. */
+    int hidpi;                /**< Non-zero to use devicePixelRatio for the backing store. */
 } canvas_host_main_config;
 
 /**
@@ -186,7 +187,8 @@ int canvas_host_height(const canvas_host_canvas* canvas);
  * @brief Return the backing-store width in device pixels.
  *
  * @param canvas Canvas handle.
- * @return The pixel width, or 0 when canvas is NULL or unavailable.
+ * @return The pixel width, the configured CSS width when the browser has not
+ *         reported one, or 0 when canvas is NULL.
  */
 int canvas_host_pixel_width(const canvas_host_canvas* canvas);
 
@@ -194,7 +196,8 @@ int canvas_host_pixel_width(const canvas_host_canvas* canvas);
  * @brief Return the backing-store height in device pixels.
  *
  * @param canvas Canvas handle.
- * @return The pixel height, or 0 when canvas is NULL or unavailable.
+ * @return The pixel height, the configured CSS height when the browser has not
+ *         reported one, or 0 when canvas is NULL.
  */
 int canvas_host_pixel_height(const canvas_host_canvas* canvas);
 

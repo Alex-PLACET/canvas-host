@@ -9,8 +9,6 @@ UseTab: Never
 ColumnLimit: 100
 AccessModifierOffset: -4
 BreakBeforeBraces: Allman
-BraceWrapping:
-  AfterExternBlock: false
 IndentExternBlock: NoIndent
 AllowShortFunctionsOnASingleLine: All
 AllowShortIfStatementsOnASingleLine: WithoutElse

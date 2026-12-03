@@ -11,19 +11,19 @@
 #include <cstring>
 #include <format>
 #include <string>
+#include <string_view>
 
 extern "C"
 {
 const char* test_last_html(void);
-const char* test_last_script(void);
 const char* test_em_js_at(int index);
+int test_em_js_count(void);
 int test_em_js_arg_count(void);
 const char* test_em_js_arg_at(int index);
 void test_reset(void);
 
 extern int test_display_should_fail;
 extern int test_script_int_result;
-extern double test_script_double_result;
 const char* test_last_em_js(void);
 extern const char* test_script_string_result;
 extern int test_webgl_destroyed;
@@ -89,13 +89,11 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
 
     test_script_int_result = 1;
     REQUIRE(canvas_host_register_canvas(canvas));
-    REQUIRE(contains(test_last_em_js(), "Module.GL.offscreenCanvases"));
-    REQUIRE(contains(test_last_em_js(), "c-worker"));
+    REQUIRE(
+        std::string_view(test_em_js_at(test_em_js_count() - 1)).starts_with("ch_js_register\n"));
 
     REQUIRE(canvas_host_start_events(canvas));
     REQUIRE(contains(test_last_em_js(), "canvas-host-events"));
-    REQUIRE(contains(test_last_em_js(), "flags: 'a'"));
-    REQUIRE(contains(test_last_em_js(), "Module.FS.stat"));
     REQUIRE(contains(test_last_em_js(), "1048576"));
 
     path = std::format("/tmp/canvas-host-events-{}", canvas_host_id(canvas));
@@ -269,5 +267,29 @@ TEST_CASE("C API removes the status listener when display fails", "[canvas_host]
 
     REQUIRE(canvas == nullptr);
     REQUIRE(contains(test_last_em_js(), "__canvas_host_info_c-display-fail"));
-    REQUIRE(contains(test_last_em_js(), "delete globalThis"));
+    REQUIRE(contains(test_last_em_js(), "canvas_host_remove_status_listener"));
+}
+
+TEST_CASE("C main config forwards hidpi", "[canvas_host]")
+{
+    canvas_host_main_config app = canvas_host_main_config_default();
+    app.canvas_id = "c-main-hidpi";
+    app.factory = "createApp";
+    app.hidpi = 0;
+
+    test_reset();
+    canvas_host_canvas* canvas = canvas_host_attach_main(&app);
+    REQUIRE(canvas != nullptr);
+    REQUIRE(contains(test_last_html(), "\"hidpi\":false"));
+    canvas_host_destroy(canvas);
+}
+
+TEST_CASE("stopping NULL keeps the last error", "[canvas_host]")
+{
+    REQUIRE_FALSE(canvas_host_send_json(nullptr, "{}"));
+    const std::string before(canvas_host_last_error());
+    REQUIRE_FALSE(before.empty());
+
+    canvas_host_stop(nullptr);
+    REQUIRE(std::string(canvas_host_last_error()) == before);
 }

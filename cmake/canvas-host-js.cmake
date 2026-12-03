@@ -29,6 +29,7 @@ function(canvas_host_build_runtime source_dir generated_dir minify template_file
                 -p "${source_dir}/js/tsconfig.json"
                 --outDir "${ts_output_dir}"
         RESULT_VARIABLE tsc_result
+        OUTPUT_VARIABLE tsc_error
         ERROR_VARIABLE tsc_error
     )
     if(NOT tsc_result EQUAL 0)

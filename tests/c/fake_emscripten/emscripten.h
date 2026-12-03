@@ -1,21 +1,7 @@
 #ifndef CANVAS_HOST_TEST_EMSCRIPTEN_H
 #define CANVAS_HOST_TEST_EMSCRIPTEN_H
 
-// Minimal host-side declarations for the Emscripten APIs used by the
-// canvas-host implementation. The definitions live in fakes.cpp.
-
-#ifdef __cplusplus
-extern "C"
-{
-#endif
-
-void emscripten_run_script(const char* script);
-int emscripten_run_script_int(const char* script);
-char* emscripten_run_script_string(const char* script);
-
-#ifdef __cplusplus
-}
-#endif
+// Host stand-in for EM_JS; definitions live in fakes.cpp.
 
 #ifdef __cplusplus
 
@@ -23,6 +9,7 @@ char* emscripten_run_script_string(const char* script);
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace canvas_host_test
 {
@@ -30,7 +17,7 @@ namespace canvas_host_test
 /** @brief Record one EM_JS body so host tests can assert on it. */
 void record_em_js(const char* name, const char* body);
 
-/** @brief Record the arguments of the most recent EM_JS call. */
+/** @brief Record the arguments of one EM_JS call. */
 void record_em_js_args(const std::string* args, std::size_t count);
 
 /**
@@ -48,9 +35,6 @@ extern const char* current_em_js_name;
 struct EmJsArgsToString
 {
     static std::string convert(const char* value) { return value ? value : ""; }
-    static std::string convert(char* value) { return value ? value : ""; }
-    static std::string convert(std::string_view value) { return std::string(value); }
-    static std::string convert(double value) { return std::to_string(value); }
     static std::string convert(int value) { return std::to_string(value); }
     template <typename T> static std::string convert(T* value)
     {
@@ -71,32 +55,16 @@ struct EmJsApplyOuts
         fill_em_js_out(name, out, capacity);
     }
 
-    static void apply(const char* name, const char*, const char*, const char*, int, int* out)
+    static void apply(const char* name, const char*, const char*, const char*, int* out)
     {
         fill_em_js_out(name, out, 2);
-    }
-
-    static void apply(const char* name,
-                      const char*,
-                      const char*,
-                      const char*,
-                      const char*,
-                      const char*,
-                      int,
-                      char* out,
-                      int capacity)
-    {
-        fill_em_js_out(name, out, capacity);
     }
 
     template <typename... Rest> static void apply(const char*, Rest&&...) {}
 };
 
 /** @brief Return value for an EM_JS declaration. */
-template <typename T> struct EmJsResult
-{
-    static T value() { return T{}; }
-};
+template <typename T> struct EmJsResult;
 
 template <> struct EmJsResult<int>
 {
@@ -121,11 +89,15 @@ template <> struct EmJsResult<void>
  * The real macro turns the body into a wasm import backed by a JS function. Host
  * tests cannot run JS, so the body and arguments are recorded, out-parameters are
  * filled from the test's configured values, and the return value follows
- * EmJsResult.
+ * EmJsResult. The static_assert keeps every call site matching the declared
+ * EM_JS argument list, which is what the real macro checks at link time.
  */
 #define EM_JS(ret, name, args, ...)                                                                \
+    using name##_em_js_sig = ret args;                                                             \
     template <typename... EmJsArgs> ret name(EmJsArgs&&... values)                                 \
     {                                                                                              \
+        static_assert(std::is_invocable_r_v<ret, name##_em_js_sig*, EmJsArgs...>,                  \
+                      #name ": arguments do not match EM_JS signature");                           \
         ::canvas_host_test::current_em_js_name = #name;                                            \
         ::canvas_host_test::record_em_js(#name, #__VA_ARGS__);                                     \
         const std::string em_js_args[] = {                                                         \

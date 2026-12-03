@@ -7,7 +7,6 @@
 
 #include <canvas_host/canvas_host.hpp>
 
-#include <array>
 #include <cstddef>
 #include <ostream>
 #include <string>
@@ -100,44 +99,6 @@ void display_html(const std::string& html);
  * @return The event-queue path.
  */
 std::string events_path(std::string_view id);
-/**
- * @brief Query the status object that records readiness and errors.
- *
- * These wrap the compiled EM_JS helpers in real C++ functions. EM_JS bodies
- * become env imports, which the JIT side module cannot resolve through the
- * dynamic linker, so the public API must call these wasm-exported wrappers.
- *
- * @param info_name Name of the info global for this attach.
- * @param owner Owner token for this attach.
- * @param global_name Worker global that receives the OffscreenCanvas, or empty.
- * @return true when the canvas reports ready (and, for worker canvases, the
- *         OffscreenCanvas is stored).
- */
-bool canvas_info_ready(std::string_view info_name,
-                       std::string_view owner,
-                       std::string_view global_name);
-/**
- * @brief Report whether the page recorded an error for this attach.
- */
-bool canvas_info_has_error(std::string_view info_name, std::string_view owner);
-/**
- * @brief Return the page-recorded error, or an empty string when there is none.
- */
-std::string canvas_info_error(std::string_view info_name, std::string_view owner);
-/**
- * @brief Return the device pixel ratio published by the page, or 0.
- */
-double canvas_info_dpr(std::string_view info_name, std::string_view owner);
-/**
- * @brief Read the backing-store size into out.
- * @param canvas_first Prefer the transferred OffscreenCanvas over the info size.
- * @param out Receives width then height; zero when unknown.
- */
-void canvas_info_pixel_size(std::string_view info_name,
-                            std::string_view owner,
-                            std::string_view global_name,
-                            bool canvas_first,
-                            std::array<int, 2>& out);
 
 /**
  * @brief Build a BroadcastChannel name scoped to one attach.

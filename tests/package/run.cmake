@@ -1,6 +1,6 @@
 # Install canvas-host and configure a minimal consumer against the installed
 # package. This verifies that the exported INTERFACE target carries the
-# nlohmann_json dependency even when the C ABI is not built.
+# nlohmann_json dependency without the C ABI.
 
 foreach(required
     CANVAS_HOST_BINARY_DIR
@@ -16,7 +16,7 @@ endforeach()
 set(consumer_source "${CANVAS_HOST_SOURCE_DIR}/tests/package/consumer")
 set(consumer_build "${CANVAS_HOST_INSTALL_DIR}/consumer-build")
 
-file(REMOVE_RECURSE "${CANVAS_HOST_INSTALL_DIR}" "${consumer_build}")
+file(REMOVE_RECURSE "${CANVAS_HOST_INSTALL_DIR}")
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --install "${CANVAS_HOST_BINARY_DIR}"

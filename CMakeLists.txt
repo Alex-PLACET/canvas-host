@@ -26,7 +26,7 @@ configure_file(
 
 option(CANVAS_HOST_BUILD_C_API "Build the C17 C ABI library" ${EMSCRIPTEN})
 option(CANVAS_HOST_BUILD_JS
-    "Build and install the TypeScript browser runtime"
+    "Build and embed the TypeScript browser runtime"
     ${CANVAS_HOST_BUILD_C_API}
 )
 

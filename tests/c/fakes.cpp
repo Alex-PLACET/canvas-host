@@ -3,8 +3,13 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
+#include <xeus/xinterpreter.hpp>
+
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -12,6 +17,7 @@
 
 namespace
 {
+
 /** @brief One animation-frame loop registered by the implementation. */
 struct FakeLoop
 {
@@ -21,6 +27,10 @@ struct FakeLoop
 
 /** @brief Live loops; each registration starts an independent loop, as in Emscripten. */
 std::vector<FakeLoop> g_frame_loops;
+std::vector<std::string> g_em_js;
+std::vector<std::vector<std::string>> g_em_js_calls;
+std::string g_html;
+
 } // namespace
 
 void emscripten_request_animation_frame_loop(bool (*cb)(double, void*), void* userData)
@@ -28,8 +38,34 @@ void emscripten_request_animation_frame_loop(bool (*cb)(double, void*), void* us
     g_frame_loops.push_back({cb, userData});
 }
 
+namespace canvas_host_test
+{
+
+const char* current_em_js_name = "";
+
+void record_em_js(const char* name, const char* body)
+{
+    g_em_js.emplace_back(std::string(name ? name : "") + '\n' + (body ? body : ""));
+}
+
+void record_em_js_args(const std::string* args, std::size_t count)
+{
+    g_em_js_calls.emplace_back(args, args + count);
+}
+
+} // namespace canvas_host_test
+
 extern "C"
 {
+
+int test_display_should_fail = 0;
+int test_script_int_result = 0;
+double test_script_double_result = 0.0;
+const char* test_script_string_result = "";
+int test_webgl_destroyed = 0;
+int test_webgl_create_result = 42;
+int test_webgl_make_current_result = EMSCRIPTEN_RESULT_SUCCESS;
+
 /** @brief Run every live loop once; return the number of loops still alive. */
 int test_run_frame(void)
 {
@@ -47,68 +83,11 @@ int test_run_frame(void)
 
 /** @brief Report the number of live frame loops. */
 int test_live_frame_loops(void) { return static_cast<int>(g_frame_loops.size()); }
-}
 
 /// Reset the fake frame loop state between tests.
-extern "C" void test_reset_frame(void) { g_frame_loops.clear(); }
-
-#include <xeus/xinterpreter.hpp>
-
-#include <nlohmann/json.hpp>
-
-#include <cstring>
-#include <stdexcept>
-#include <string>
-
-namespace
-{
-
-std::vector<std::string> g_scripts;
-std::vector<std::string> g_em_js;
-std::vector<std::string> g_em_js_args;
-std::vector<std::vector<std::string>> g_em_js_calls;
-std::string g_html;
-
-} // namespace
-
-namespace canvas_host_test
-{
-
-const char* current_em_js_name = "";
-
-void record_em_js(const char* name, const char* body)
-{
-    g_em_js.emplace_back(std::string(name ? name : "") + '\n' + (body ? body : ""));
-}
-
-void record_em_js_args(const std::string* args, std::size_t count)
-{
-    g_em_js_args.assign(args, args + count);
-    g_em_js_calls.push_back(g_em_js_args);
-}
-
-} // namespace canvas_host_test
-
-extern "C"
-{
-
-int test_display_should_fail = 0;
-int test_script_int_result = 0;
-double test_script_double_result = 0.0;
-const char* test_script_string_result = "";
-int test_webgl_destroyed = 0;
-int test_webgl_create_result = 42;
-int test_webgl_make_current_result = EMSCRIPTEN_RESULT_SUCCESS;
+void test_reset_frame(void) { g_frame_loops.clear(); }
 
 const char* test_last_html(void) { return g_html.c_str(); }
-
-const char* test_last_script(void)
-{
-    static const std::string empty;
-    return g_scripts.empty() ? empty.c_str() : g_scripts.back().c_str();
-}
-
-int test_script_count(void) { return static_cast<int>(g_scripts.size()); }
 
 int test_em_js_count(void) { return static_cast<int>(g_em_js.size()); }
 
@@ -125,15 +104,21 @@ const char* test_last_em_js(void)
     {
         combined += g_em_js.back();
     }
-    for (const std::string& arg : g_em_js_args)
+    if (!g_em_js_calls.empty())
     {
-        combined += '\n';
-        combined += arg;
+        for (const std::string& arg : g_em_js_calls.back())
+        {
+            combined += '\n';
+            combined += arg;
+        }
     }
     return combined.c_str();
 }
 
-int test_em_js_arg_count(void) { return static_cast<int>(g_em_js_args.size()); }
+int test_em_js_arg_count(void)
+{
+    return g_em_js_calls.empty() ? 0 : static_cast<int>(g_em_js_calls.back().size());
+}
 
 const char* test_em_js_call_arg(int call, int arg)
 {
@@ -149,37 +134,26 @@ int test_em_js_call_count(void) { return static_cast<int>(g_em_js_calls.size());
 
 const char* test_em_js_arg_at(int index)
 {
-    return index >= 0 && index < static_cast<int>(g_em_js_args.size()) ? g_em_js_args[index].c_str()
-                                                                       : "";
-}
-
-const char* test_script_at(int index)
-{
-    return index >= 0 && index < static_cast<int>(g_scripts.size()) ? g_scripts[index].c_str() : "";
+    if (g_em_js_calls.empty())
+    {
+        return "";
+    }
+    const std::vector<std::string>& args = g_em_js_calls.back();
+    return index >= 0 && index < static_cast<int>(args.size()) ? args[index].c_str() : "";
 }
 
 void test_reset(void)
 {
-    g_scripts.clear();
     g_em_js.clear();
-    g_em_js_args.clear();
     g_em_js_calls.clear();
     g_html.clear();
     test_webgl_destroyed = 0;
-}
-
-void emscripten_run_script(const char* script) { g_scripts.emplace_back(script ? script : ""); }
-
-int emscripten_run_script_int(const char* script)
-{
-    g_scripts.emplace_back(script ? script : "");
-    return test_script_int_result;
-}
-
-char* emscripten_run_script_string(const char* script)
-{
-    g_scripts.emplace_back(script ? script : "");
-    return const_cast<char*>(test_script_string_result);
+    test_script_int_result = 0;
+    test_script_double_result = 0.0;
+    test_script_string_result = "";
+    test_display_should_fail = 0;
+    test_webgl_create_result = 42;
+    test_webgl_make_current_result = EMSCRIPTEN_RESULT_SUCCESS;
 }
 
 void emscripten_webgl_init_context_attributes(EmscriptenWebGLContextAttributes* attributes)
@@ -192,19 +166,20 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_create_context(
 {
     (void)target;
     (void)attributes;
-    return test_webgl_create_result;
+    return static_cast<EMSCRIPTEN_WEBGL_CONTEXT_HANDLE>(test_webgl_create_result);
 }
 
-int emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
+EMSCRIPTEN_RESULT emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
 {
     (void)context;
     return test_webgl_make_current_result;
 }
 
-void emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
+EMSCRIPTEN_RESULT emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
 {
     (void)context;
     test_webgl_destroyed = 1;
+    return EMSCRIPTEN_RESULT_SUCCESS;
 }
 
 } // extern "C"
@@ -246,13 +221,6 @@ void fill_em_js_out(const char* name, void* out, int count)
         auto* values = static_cast<int*>(out);
         values[0] = test_script_int_result;
         values[1] = test_script_int_result;
-    }
-    else if (fn == "ch_js_register" || fn == "ch_js_start_events")
-    {
-        if (count > 0)
-        {
-            static_cast<char*>(out)[0] = '\0';
-        }
     }
 }
 

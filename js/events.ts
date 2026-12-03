@@ -7,70 +7,77 @@ namespace CanvasHostRuntime {
         const { id, canvas, events, abort } = instance;
         const signal = abort.signal;
 
-        const post = (
-            type: string,
-            data: Record<string, unknown> = {}
-        ): void => {
-            const message = {
-                target: id,
-                type,
-                eventTime: performance.timeOrigin + performance.now(),
-                ...data
-            };
-            if (instance.eventPort) {
-                instance.eventPort.postMessage(message);
+        // Build one message per event instead of temporary payload objects.
+        const post = (message: Record<string, unknown>): void => {
+            const port = instance.eventPort;
+            if (port) {
+                port.postMessage(message);
             } else {
                 events.postMessage(message);
             }
         };
 
-        const position = (
+        const begin = (type: string): Record<string, unknown> => ({
+            target: id,
+            type,
+            eventTime: performance.timeOrigin + performance.now()
+        });
+
+        const addModifiers = (
+            message: Record<string, unknown>,
+            event: KeyboardEvent | MouseEvent | PointerEvent | WheelEvent
+        ): Record<string, unknown> => {
+            message.ctrl = event.ctrlKey;
+            message.shift = event.shiftKey;
+            message.alt = event.altKey;
+            message.meta = event.metaKey;
+            return message;
+        };
+
+        const addPosition = (
+            message: Record<string, unknown>,
             event: MouseEvent | PointerEvent | WheelEvent
-        ): Record<string, number> => {
+        ): Record<string, unknown> => {
             const rect = canvas.getBoundingClientRect();
             const cssWidth = Math.max(1, rect.width);
             const cssHeight = Math.max(1, rect.height);
-            const pixelWidth = instance.pixelWidth || canvas.width;
-            const pixelHeight = instance.pixelHeight || canvas.height;
+            const { pixelWidth, pixelHeight } = instance;
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
-            return {
-                x,
-                y,
-                deviceX: x * (pixelWidth / cssWidth),
-                deviceY: y * (pixelHeight / cssHeight),
-                cssWidth,
-                cssHeight,
-                pixelWidth,
-                pixelHeight,
-                dpr: pixelWidth / cssWidth
-            };
+            message.x = x;
+            message.y = y;
+            message.deviceX = x * (pixelWidth / cssWidth);
+            message.deviceY = y * (pixelHeight / cssHeight);
+            message.cssWidth = cssWidth;
+            message.cssHeight = cssHeight;
+            message.pixelWidth = pixelWidth;
+            message.pixelHeight = pixelHeight;
+            message.dpr = instance.dpr;
+            return message;
         };
 
-        const modifiers = (
-            event: KeyboardEvent | MouseEvent | PointerEvent | WheelEvent
-        ): Record<string, boolean> => ({
-            ctrl: event.ctrlKey,
-            shift: event.shiftKey,
-            alt: event.altKey,
-            meta: event.metaKey
-        });
+        const pointerData = (
+            type: string,
+            event: PointerEvent
+        ): Record<string, unknown> => {
+            const message = addPosition(begin(type), event);
+            message.button = event.button;
+            message.buttons = event.buttons;
+            message.pointerId = event.pointerId;
+            return addModifiers(message, event);
+        };
 
-        const pointerData = (event: PointerEvent): Record<string, unknown> => ({
-            ...position(event),
-            button: event.button,
-            buttons: event.buttons,
-            pointerId: event.pointerId,
-            ...modifiers(event)
-        });
-
-        const keyData = (event: KeyboardEvent): Record<string, unknown> => ({
-            key: event.key,
-            code: event.code,
-            keyCode: event.keyCode,
-            repeat: event.repeat,
-            ...modifiers(event)
-        });
+        const keyData = (
+            type: string,
+            event: KeyboardEvent
+        ): Record<string, unknown> => {
+            const message = begin(type);
+            message.key = event.key;
+            message.code = event.code;
+            message.keyCode = event.keyCode;
+            message.repeat = event.repeat;
+            return addModifiers(message, event);
+        };
 
         const pointerEvents = [
             "pointerdown",
@@ -91,7 +98,7 @@ namespace CanvasHostRuntime {
                         canvas.releasePointerCapture(pointer.pointerId);
                     } catch (ignored) {}
                 }
-                post(type, pointerData(pointer));
+                post(pointerData(type, pointer));
                 if (type === "pointerdown" || type === "pointerup") {
                     pointer.preventDefault();
                 }
@@ -99,18 +106,16 @@ namespace CanvasHostRuntime {
         }
 
         canvas.addEventListener("wheel", event => {
-            post("wheel", {
-                ...position(event),
-                dx: event.deltaX,
-                dy: event.deltaY,
-                deltaMode: event.deltaMode,
-                ...modifiers(event)
-            });
+            const message = addPosition(begin("wheel"), event);
+            message.dx = event.deltaX;
+            message.dy = event.deltaY;
+            message.deltaMode = event.deltaMode;
+            post(addModifiers(message, event));
             event.preventDefault();
         }, { passive: false, signal });
 
         canvas.addEventListener("keydown", event => {
-            post("keydown", keyData(event));
+            post(keyData("keydown", event));
             if (PREVENT_DEFAULT_KEYS.has(event.key)) {
                 event.preventDefault();
             }
@@ -121,15 +126,17 @@ namespace CanvasHostRuntime {
         for (const type of textEvents) {
             canvas.addEventListener(type, event => {
                 const keyboard = event as KeyboardEvent;
-                post(type, type === "keypress"
-                    ? { ...keyData(keyboard), charCode: keyboard.charCode }
-                    : keyData(keyboard));
+                const message = keyData(type, keyboard);
+                if (type === "keypress") {
+                    message.charCode = keyboard.charCode;
+                }
+                post(message);
                 event.stopPropagation();
             }, { signal });
         }
 
-        canvas.addEventListener("focus", () => post("focus"), { signal });
-        canvas.addEventListener("blur", () => post("blur"), { signal });
+        canvas.addEventListener("focus", () => post(begin("focus")), { signal });
+        canvas.addEventListener("blur", () => post(begin("blur")), { signal });
         canvas.addEventListener("contextmenu", event => event.preventDefault(), { signal });
     }
 }

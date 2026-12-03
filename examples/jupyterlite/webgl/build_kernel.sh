@@ -25,7 +25,7 @@ REPO="${XEUS_CPP_REPO:-https://github.com/compiler-research/xeus-cpp.git}"
 # because that branch predates it.
 REV="${XEUS_CPP_REV:-887771d1be08761015e84809626ad302ca656c95}"
 
-# Emscripten 6.x forge channel. The 4.x channel is no longer supported.
+# Emscripten 6.x forge channel.
 FORGE_CHANNEL="https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x"
 
 NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
@@ -35,14 +35,18 @@ if ! command -v "${MAMBA}" >/dev/null 2>&1; then
     exit 1
 fi
 
+# A prefix built from a different environment file is rejected instead of being
+# reused with the wrong toolchain.
+if [[ -z "${XEUS_CPP_BUILD_PREFIX:-}" && -d "${BUILD_ENV}" ]] && \
+   ! (cd "${HERE}" && sha256sum --status -c "${BUILD_ENV}/.env.sha256" 2>/dev/null); then
+    echo "error: ${BUILD_ENV} is stale or incomplete; delete it and rerun" >&2
+    exit 1
+fi
+
 if [[ ! -d "${BUILD_ENV}" ]]; then
     "${MAMBA}" create -y -p "${BUILD_ENV}" \
         -f "${HERE}/environment-wasm-build.yml"
-fi
-
-if [[ ! -x "${BUILD_ENV}/bin/rattler-build" ]]; then
-    "${MAMBA}" install -y -p "${BUILD_ENV}" \
-        -c conda-forge rattler-build
+    (cd "${HERE}" && sha256sum environment-wasm-build.yml > "${BUILD_ENV}/.env.sha256")
 fi
 
 # Build canvas-host as a local wasm package so empack includes it in the
@@ -55,13 +59,19 @@ rm -rf "${CANVAS_HOST_CHANNEL}"
     -c "${FORGE_CHANNEL}" \
     -c https://prefix.dev/conda-forge
 
+if [[ -z "${XEUS_CPP_HOST_PREFIX:-}" && -d "${HOST_ENV}" ]] && \
+   ! (cd "${HERE}" && sha256sum --status -c "${HOST_ENV}/.env.sha256" 2>/dev/null); then
+    echo "error: ${HOST_ENV} is stale or incomplete; delete it and rerun" >&2
+    exit 1
+fi
+
 if [[ ! -d "${HOST_ENV}" ]]; then
     "${MAMBA}" create -y -p "${HOST_ENV}" \
         -f "${HERE}/environment-wasm-host.yml" \
         --platform=emscripten-wasm32 \
-        -c "${CANVAS_HOST_CHANNEL}" \
         -c "${FORGE_CHANNEL}" \
         -c https://prefix.dev/conda-forge
+    (cd "${HERE}" && sha256sum environment-wasm-host.yml > "${HOST_ENV}/.env.sha256")
 fi
 
 # Ensure an existing cached prefix receives the current local package. Remove
@@ -82,7 +92,7 @@ CPPINTEROP_SRC="${DEPS}/cppinterop"
 CPPINTEROP_BUILD="${DEPS}/cppinterop-build"
 CPPINTEROP_TABLEGEN_BUILD="${DEPS}/cppinterop-tblgen-build"
 CPPINTEROP_REPO="${CPPINTEROP_REPO:-https://github.com/compiler-research/CppInterOp.git}"
-CPPINTEROP_REV="${CPPINTEROP_REV:-v2.0.0}"
+CPPINTEROP_REV="${CPPINTEROP_REV:-b809aa93da4ad41524b723e28ab2c84a06bcafff}"  # v2.0.0
 
 if [[ ! -d "${CPPINTEROP_SRC}/.git" ]]; then
     mkdir -p "${CPPINTEROP_SRC}"
@@ -92,12 +102,11 @@ else
     git -C "${CPPINTEROP_SRC}" remote set-url origin "${CPPINTEROP_REPO}"
 fi
 git -C "${CPPINTEROP_SRC}" fetch --depth 1 origin "${CPPINTEROP_REV}"
-git -C "${CPPINTEROP_SRC}" checkout -q FETCH_HEAD
+git -C "${CPPINTEROP_SRC}" checkout -q -f FETCH_HEAD
 
 ACTUAL_CPPINTEROP_REV="$(git -C "${CPPINTEROP_SRC}" rev-parse HEAD)"
-EXPECTED_CPPINTEROP_REV="$(git -C "${CPPINTEROP_SRC}" rev-parse "FETCH_HEAD^{commit}")"
-if [[ -z "${ACTUAL_CPPINTEROP_REV}" || "${ACTUAL_CPPINTEROP_REV}" != "${EXPECTED_CPPINTEROP_REV}" ]]; then
-    echo "error: checked out ${ACTUAL_CPPINTEROP_REV:-nothing}, expected ${EXPECTED_CPPINTEROP_REV}" >&2
+if [[ "${ACTUAL_CPPINTEROP_REV}" != "${CPPINTEROP_REV}" ]]; then
+    echo "error: checked out ${ACTUAL_CPPINTEROP_REV:-nothing}, expected ${CPPINTEROP_REV}" >&2
     exit 1
 fi
 
@@ -156,7 +165,7 @@ if ! find "${HOST_ENV}/lib/cmake" -maxdepth 1 -name 'CppInterOp*' -print -quit |
 fi
 # jupyterlite-xeus packs this file into the kernel environment, so a static
 # only install fails later and far less clearly, during the site build.
-if [[ ! -f "${HOST_ENV}/lib/libclangCppInterOp${CMAKE_SHARED_LIBRARY_SUFFIX:-.so}" ]]; then
+if [[ ! -f "${HOST_ENV}/lib/libclangCppInterOp.so" ]]; then
     echo "error: CppInterOp did not install lib/libclangCppInterOp.so" >&2
     exit 1
 fi
@@ -179,7 +188,7 @@ if ! git -C "${SRC}" fetch --depth 1 origin "${REV}"; then
     echo "error: could not fetch xeus-cpp ${REV}" >&2
     exit 1
 fi
-git -C "${SRC}" checkout -q FETCH_HEAD
+git -C "${SRC}" checkout -q -f FETCH_HEAD
 
 ACTUAL_REV="$(git -C "${SRC}" rev-parse HEAD)"
 if [[ "${ACTUAL_REV}" != "${REV}" ]]; then

@@ -17,7 +17,8 @@ cell starts `start_frame_loop()` immediately and its first frame that sees
 The fragment shader draws a glow under the pointer. Clicking the canvas or
 holding a key changes its color.
 
-The render cell prints the type of each polled event with `std::cout`:
+The render cell prints the type of each polled event with `std::cout`, except
+`pointermove`, which fires on every mouse jiggle:
 
 ```text
 pointerdown
@@ -29,15 +30,18 @@ keyup
 ## Kernel
 
 The worker canvas needs xeus-cpp built with `XEUS_CPP_EMSCRIPTEN_WEBGL=ON`.
-This example builds the pinned
-[compiler-research/xeus-cpp PR 505](https://github.com/compiler-research/xeus-cpp/pull/505)
-commit `6b1503e96612b4871be659d3ad631b67a67c3131`.
+This example builds xeus-cpp `887771d1be08761015e84809626ad302ca656c95` (the
+`cppinterop-v2.0` branch), adds the `XEUS_CPP_EMSCRIPTEN_WEBGL` option on top
+(upstream as
+[xeus-cpp PR 505](https://github.com/compiler-research/xeus-cpp/pull/505)),
+and builds CppInterOp v2.0.0 from source because the 6.x channel has no
+`cppinterop` package.
 
 The kernel build uses two environments because the tools and the wasm
 packages target different platforms:
 
 - `environment-wasm-build.yml`: host tools (`cmake`, Emscripten 6.0.8, Node.js,
-  esbuild)
+  rattler-build, llvmdev (native TableGen))
 - `environment-wasm-host.yml`: wasm dependencies of xeus-cpp
 
 The JupyterLite tooling only needs `environment.yml`, which installs
@@ -77,10 +81,14 @@ python3 -m http.server 8040 --directory dist
 them. `build.sh` verifies the prepared prefix before packing it as the
 JupyterLite kernel.
 
+`build_kernel.sh` needs `micromamba` (or set `MAMBA`). It refuses to reuse a
+`.deps/wasm-*` prefix created from a different environment file; delete the
+prefix and rerun.
+
 To reuse an existing xeus-cpp WebGL prefix:
 
 ```bash
-XEUS_CPP_PREFIX=/path/to/xeus-cpp-wasm-host ./build.sh
+XEUS_CPP_HOST_PREFIX=/path/to/xeus-cpp-wasm-host ./build.sh
 ```
 
 Open:
@@ -90,7 +98,9 @@ http://127.0.0.1:8040/lab/index.html?path=webgl.ipynb
 ```
 
 Run the cells in order. The render cell attaches, creates the context, and
-starts the loop in one run; the stop cell releases it.
+starts the loop in one run; the stop cell releases it. Restart the kernel before
+running the render cell again: the cell defines globals, so a second run fails
+with a redefinition error.
 
 ## Deployment
 

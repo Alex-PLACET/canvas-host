@@ -56,21 +56,26 @@ namespace CanvasHostRuntime {
         for (const channel of [instance.events, instance.status, instance.control]) {
             channel?.close();
         }
-        if (instance.globalName) {
-            const shared = [...instances.values()].some(other =>
-                other !== instance && other.globalName === instance.globalName
-            );
-            if (!shared) {
-                deleteGlobal(instance.globalName);
+        // One pass over the registry: globals may be shared with another live
+        // canvas, and deleting one would pull the canvas out from under it.
+        let sharedGlobal = false;
+        let sharedApp = false;
+        for (const other of instances.values()) {
+            if (other === instance) {
+                continue;
+            }
+            if (instance.globalName && other.globalName === instance.globalName) {
+                sharedGlobal = true;
+            }
+            if (instance.appGlobal && other.appGlobal === instance.appGlobal) {
+                sharedApp = true;
             }
         }
-        if (instance.appGlobal) {
-            const shared = [...instances.values()].some(other =>
-                other !== instance && other.appGlobal === instance.appGlobal
-            );
-            if (!shared) {
-                deleteGlobal(instance.appGlobal);
-            }
+        if (instance.globalName && !sharedGlobal) {
+            deleteGlobal(instance.globalName);
+        }
+        if (instance.appGlobal && !sharedApp) {
+            deleteGlobal(instance.appGlobal);
         }
         instance.pending.length = 0;
         if (instances.get(instance.id) === instance) {
@@ -86,16 +91,15 @@ namespace CanvasHostRuntime {
             return;
         }
         if (message.type === "stop") {
-            let failed = false;
-            try {
-                await instance.app?.stop?.();
-            } catch (error) {
-                failed = true;
-                setError(instance, error);
-            }
+            // Claim the instance before awaiting the stop callback, so a second
+            // stop message cannot run it again.
+            const app = instance.app;
             closeInstance(instance);
-            if (!failed) {
+            try {
+                await app?.stop?.();
                 setStatus(instance.id, "Stopped");
+            } catch (error) {
+                reportError(instance.id, error, instance.owner);
             }
             return;
         }
@@ -136,7 +140,9 @@ namespace CanvasHostRuntime {
         const control = new BroadcastChannel(channelName(CONTROL_CHANNEL, instance.owner));
         instance.control = control;
         control.onmessage = event => {
-            dispatchControl(instance, (event.data || {}) as ControlMessage);
+            if (isRecord(event.data)) {
+                dispatchControl(instance, event.data as ControlMessage);
+            }
         };
 
         // Worker-side runtimes can report status and errors on the same
@@ -207,6 +213,9 @@ namespace CanvasHostRuntime {
         dpr: number
     ): void {
         const instance = openInstance(id);
+        validateDimension(pixelWidth, "pixelWidth");
+        validateDimension(pixelHeight, "pixelHeight");
+        validateDimension(dpr, "dpr");
         instance.pixelWidth = Math.max(1, Math.round(pixelWidth));
         instance.pixelHeight = Math.max(1, Math.round(pixelHeight));
         instance.dpr = dpr;

@@ -144,7 +144,7 @@ canvas.stop();
 The destructor calls `stop()`, so the explicit call is optional. Stopping closes the browser
 channels, removes the canvas from `Module.GL.offscreenCanvases`, and is safe to call more than once.
 
-`require_ready()` does not wait by default. It throws until the transfer or initialization has
+`require_ready()` never waits. It throws until the transfer or initialization has
 completed, which makes it safe to rerun the cell. When a call site cannot tolerate that, drive setup
 from `start_frame_loop()` and finish it on the first frame where `ready()` is true (the example
 notebook does this), rather than blocking the interpreter.
