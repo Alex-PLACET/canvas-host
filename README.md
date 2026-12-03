@@ -16,8 +16,9 @@ and normalized input events, then drive their own renderer.
   main-thread canvas stays in the page while a JavaScript application owns it. The kernel controls
   both through the same C++ API.
 - **Graphics and input.** Worker canvases can be registered with Emscripten and turned into WebGL2
-  contexts. Pointer, wheel, keyboard, focus, and blur events are normalized into JSON and queued for
-  the kernel.
+  contexts, and the canvas exposes the selector graphics libraries need plus a per-frame loop that
+  works from side modules. Pointer, wheel, keyboard, focus, and blur events are normalized into JSON
+  and queued for the kernel, or routed to a `MessagePort` supplied by a remote application.
 - **Status reporting.** Readiness, geometry, and errors are exposed to the kernel without blocking the
   interpreter thread. Worker-side runtimes can publish `status` and `error` messages on the canvas
   status channel; the page updates the status line and the kernel records the error.
@@ -149,9 +150,43 @@ completed, which makes it safe to rerun the cell. When a call site cannot tolera
 from `start_frame_loop()` and finish it on the first frame where `ready()` is true (the example
 notebook does this), rather than blocking the interpreter.
 
-Set `config.display = false` when the canvas is displayed by the caller, or use
-`config.display_hook` to receive the generated HTML and display it yourself. This keeps attachment
-independent from the notebook display:
+Set `config.display = false` when the caller displays the canvas itself, or set
+`config.display_hook` to receive the generated HTML instead of the notebook display. The status
+listener is installed either way:
+
+```cpp
+config.display_hook = [](std::string_view html) {
+    // Embed html in a custom widget or output.
+};
+```
+
+### Graphics libraries and frame loops
+
+`Canvas::selector()` returns the CSS selector (`"#<id>"`) that Emscripten resolves to the canvas
+after `register_canvas()`. Libraries that locate their surface by selector, such as VTK's
+`vtkRenderWindow::SetCanvasSelector`, can take it unchanged.
+
+`emscripten_request_animation_frame_loop` resolves its callback through the main module's function
+table, so a side module cannot schedule its own. `start_frame_loop()` schedules the callback from
+canvas-host, which is linked into the kernel:
+
+```cpp
+canvas.start_frame_loop([&] {
+    render();
+    return true; // false stops the loop
+});
+// Later:
+canvas.stop_frame_loop();
+```
+
+One loop runs per canvas; starting another replaces the callback. A throwing callback is logged and
+stops the loop, and `stop()` also stops it.
+
+canvas-host also defines `__cxa_thread_atexit`, which the kernel does not export. Side modules that
+link C++ libraries with thread-local destructors would otherwise fail to load with an unresolved
+symbol.
+
+### Main-thread applications
 
 For a main-thread application, use `canvas_host::MainConfig` instead. The factory is loaded from
 `script`, the canvas and geometry information are passed to it, and `start` can invoke an exported
@@ -169,8 +204,8 @@ auto canvas = canvas_host::attach_main(app);
 ```
 
 `options` are merged into the factory arguments, `control_handler` receives messages sent with
-`Canvas::send()`, and `on_start` runs after the start function. See the header for the remaining
-fields.
+`Canvas::send()`, and `on_start` runs after the start function. Set `hidpi = false` to size the
+backing store at one device pixel per CSS pixel. See the header for the remaining fields.
 
 ### Logging
 
@@ -226,8 +261,11 @@ invalid buffer, a truncation, or an internal error. A truncated event is not con
 retried with a larger buffer.
 
 `canvas_host_last_error()` reports attach failures; `canvas_host_error(handle)` reports errors for a
-specific canvas. Geometry, WebGL, control-message, stop, and readiness functions mirror the C++ API.
-Their contracts are documented in the header.
+specific canvas. Set `hidden = 1` in either config to skip displaying the canvas HTML.
+`canvas_host_selector()` and `canvas_host_start_frame_loop()`/`canvas_host_stop_frame_loop()` mirror
+their C++ counterparts; the frame callback returns non-zero to keep running. Geometry, WebGL,
+control-message, stop, and readiness functions also mirror the C++ API. Their contracts are
+documented in the header.
 
 ## Input events
 
@@ -265,6 +303,21 @@ Keyboard events add `key`, `code`, `keyCode`, and `repeat`; wheel events add `dx
 
 `eventTime` is the DOM capture time in epoch milliseconds
 (`performance.timeOrigin + performance.now()`).
+
+## Browser runtime API
+
+The runtime installs `globalThis.CanvasHost` in the page. Besides `attach`, `send`, `stop`, `get`,
+and `list`, it exposes two hooks for applications that manage the canvas themselves:
+
+- `CanvasHost.setEventPort(id, port)` delivers input events to a `MessagePort` instead of the kernel
+  queue, so `poll_event()` no longer sees them. Passing `null` restores the kernel queue; replacing
+  a port closes the previous one, and `stop` closes the active one.
+- `CanvasHost.setCanvasMetrics(id, pixelWidth, pixelHeight, dpr)` records a new backing-store size
+  after a resize or DPR change. Event `deviceX`/`deviceY`, `pixelWidth`, `pixelHeight`, and `dpr` use
+  these values, and the kernel's `pixel_width()`, `pixel_height()`, and `device_pixel_ratio()` read
+  them.
+
+Both throw for unknown or closed canvases.
 
 ## Behavior and limits
 
