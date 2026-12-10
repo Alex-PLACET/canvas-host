@@ -7,4 +7,4 @@ dependencies:
   # jupyter_server is required to index custom notebook contents.
   - jupyter_server
   - jupyterlite-core >=0.6
-  - jupyterlite-xeus >=4
+  - jupyterlite-xeus >=4.1

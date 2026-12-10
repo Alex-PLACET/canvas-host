@@ -36,6 +36,12 @@ if [[ ! -f "${HERE}/dist/xeus/kernels.json" ]]; then
     exit 1
 fi
 
+if ! python3 -c 'import json, sys; sys.exit(not any(k.get("kernel") == "xcpp23" for k in json.load(open(sys.argv[1]))))' "${HERE}/dist/xeus/kernels.json"; then
+    echo "error: the C++23 kernel was not registered in dist/xeus/kernels.json." >&2
+    echo "       Check that its kernelspec points to the installed xcpp.js and xcpp.wasm." >&2
+    exit 1
+fi
+
 if [[ ! -f "${HERE}/dist/files/webgl.ipynb" ]]; then
     echo "error: notebook is missing from dist/files/." >&2
     exit 1

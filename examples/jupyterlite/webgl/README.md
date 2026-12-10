@@ -9,10 +9,12 @@ and raw WebGL2:
 4. poll and log pointer and keyboard events in a render loop
 5. stop the loop, destroy the context, and close the canvas
 
-The attach, context, and render loop run in a single cell. Context creation
-needs the transferred canvas, and a cell cannot wait for that transfer, so the
-cell starts `start_frame_loop()` immediately and its first frame that sees
-`ready()` finishes the setup. The canvas renders without running a second cell.
+The attach, context, and render loop run in a single cell. The browser transfers
+the canvas to the kernel worker as a message, and the worker cannot receive
+messages while a cell runs, so a cell cannot wait for the canvas. The cell passes
+`setup` and `frame` functions to `attach_webgl2()`, which waits for the canvas,
+creates the WebGL2 context, calls `setup` once, and then calls `frame` every
+animation frame. The canvas renders without running a second cell.
 
 The fragment shader draws a glow under the pointer. Clicking the canvas or
 holding a key changes its color.
@@ -30,18 +32,16 @@ keyup
 ## Kernel
 
 The worker canvas needs xeus-cpp built with `XEUS_CPP_EMSCRIPTEN_WEBGL=ON`.
-This example builds xeus-cpp `887771d1be08761015e84809626ad302ca656c95` (the
-`cppinterop-v2.0` branch), adds the `XEUS_CPP_EMSCRIPTEN_WEBGL` option on top
-(upstream as
+This example builds xeus-cpp `2be8b6475e3f52de09c373722dfca351ef752d60`,
+adds the `XEUS_CPP_EMSCRIPTEN_WEBGL` option on top (upstream as
 [xeus-cpp PR 505](https://github.com/compiler-research/xeus-cpp/pull/505)),
-and builds CppInterOp v2.0.0 from source because the 6.x channel has no
-`cppinterop` package.
+and uses the published CppInterOp 2.0 package from the 6.x channel.
 
 The kernel build uses two environments because the tools and the wasm
 packages target different platforms:
 
 - `environment-wasm-build.yml`: host tools (`cmake`, Emscripten 6.0.8, Node.js,
-  rattler-build, llvmdev (native TableGen))
+  rattler-build)
 - `environment-wasm-host.yml`: wasm dependencies of xeus-cpp
 
 The JupyterLite tooling only needs `environment.yml`, which installs
@@ -59,6 +59,7 @@ exports its symbols. This lets notebook cells resolve
 `canvas_host::attach_worker` and the rest of the C++ API when the incremental
 module is loaded. The packaged `libcanvas_host_c.so` remains available for
 consumers that load canvas-host as a JupyterLite side module.
+Loading the side module requires a Content Security Policy that permits `unsafe-eval`.
 
 ## Build and serve
 

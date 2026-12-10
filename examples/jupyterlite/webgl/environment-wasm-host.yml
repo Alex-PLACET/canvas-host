@@ -2,18 +2,19 @@
 
 name: canvas-host-wasm-host
 channels:
-  - https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x
+  - https://prefix.dev/emscripten-forge/6x
   - https://prefix.dev/conda-forge
 dependencies:
   # Direct CMake requirements of xeus-cpp.
-  - xeus
+  - xeus >=6.2.1,<6.3.0a0
   - xeus-lite-static
+  - cppinterop 2.0.*
   - cpp-argparse
   - pugixml-static
   - nlohmann_json
   # Keeps the nlohmann ABI aligned with xeus.
   - nlohmann_json-abi
-  # LLVM, Clang, and LLD toolchain that CppInterOp v2 builds against.
+  # LLVM, Clang, and LLD toolchain used by CppInterOp.
   - llvm-static 23.*
   - clangdev-static 23.*
   - lld-static 23.*

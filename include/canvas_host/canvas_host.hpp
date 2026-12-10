@@ -237,6 +237,26 @@ public:
     void require_ready() const;
 
     /**
+     * @brief Run a callback once, as soon as the canvas is ready.
+     *
+     * The browser transfers a worker canvas to the kernel worker as a message,
+     * and the worker cannot receive messages while a cell runs, so a cell
+     * cannot wait for ready(). This runs the callback on the first animation
+     * frame where ready() is true, never inside this call, so one cell can
+     * attach the canvas and finish its setup. If the canvas reports an error
+     * first, the error is logged and the callback never runs.
+     *
+     * The wait occupies the canvas's frame loop, so it replaces a loop that is
+     * already running; start your own loop from the callback instead. stop()
+     * and stop_frame_loop() cancel a callback that has not run yet.
+     *
+     * @param callback Called at most once.
+     * @throws std::runtime_error When the canvas is not attached, is stopped, or
+     *         callback is empty; any running loop is left unchanged.
+     */
+    void on_ready(std::function<void()> callback);
+
+    /**
      * @brief Register the transferred OffscreenCanvas with Emscripten.
      *
      * Worker mode only. Requires Module.GL to be exported by the kernel.
@@ -295,10 +315,7 @@ public:
      * @brief Run a callback once per display frame.
      *
      * The callback runs until it returns false or stop_frame_loop() is called.
-     * This is the supported way to drive a graphics library's event loop from a
-     * side module: emscripten_request_animation_frame_loop resolves its callback
-     * through the main module's function table, so a library cannot schedule its
-     * own callback, but this entry point lives in the main module and can.
+     * This can drive a graphics library's event loop from a side module.
      *
      * Only one loop runs per Canvas; starting another replaces the callback.
      *
@@ -318,8 +335,8 @@ public:
     /**
      * @brief Stop the application and close its browser channels.
      *
-     * Also stops the frame loop. Safe to call on an empty Canvas or more than
-     * once.
+     * Also stops the frame loop and destroys the context created by
+     * attach_webgl2(). Safe to call on an empty Canvas or more than once.
      */
     void stop();
 
@@ -372,6 +389,23 @@ private:
     static bool frame_tick(double time, void* user);
 
     /**
+     * @brief Replace the frame loop with one that runs frame once per animation frame.
+     * @param frame Callback given the owning canvas; returns true to keep running.
+     */
+    void start_loop(std::function<bool(Canvas&)> frame);
+
+    /**
+     * @brief Run a callback once, on the first animation frame where ready() is true.
+     *
+     * Replaces the frame loop. If the canvas reports an error first, the error
+     * is logged and the callback never runs. The callback is given the owning
+     * canvas, so the wait follows the canvas when it is moved.
+     *
+     * @param callback Called at most once.
+     */
+    void run_when_ready(std::function<void(Canvas&)> callback);
+
+    /**
      * @brief Throw when the canvas is not attached or has been stopped.
      * @throws std::runtime_error When the canvas is empty or stopped.
      */
@@ -390,9 +424,13 @@ private:
     FrameLoop* m_frame_loop = nullptr;       /**< Live loop state, or nullptr when stopped. */
     std::size_t m_events_offset = 0;         /**< Read offset within the event queue. */
     bool m_stopped = false;                  /**< Whether stop() already ran. */
+    int m_gl_context = 0; /**< WebGL2 context created by attach_webgl2(), or 0. */
 
     friend Canvas attach_worker(WorkerConfig config);
     friend Canvas attach_main(MainConfig config);
+    friend Canvas attach_webgl2(WorkerConfig config,
+                                std::function<bool(Canvas&)> setup,
+                                std::function<bool(Canvas&)> frame);
 };
 
 /**
@@ -400,6 +438,10 @@ private:
  *
  * Passing a default WorkerConfig lets the host generate the canvas ID and
  * worker global name.
+ *
+ * The canvas is not ready when this returns: the browser transfers it to the
+ * kernel worker only after the calling cell returns, so create_webgl2_context()
+ * throws until then. Do the setup from on_ready(), or use attach_webgl2().
  *
  * @param config Worker configuration.
  * @return The attached Canvas.
@@ -437,5 +479,29 @@ int create_webgl2_context(const Canvas& canvas,
                           bool stencil = true,
                           bool antialias = false,
                           bool preserve_drawing_buffer = true);
+
+/**
+ * @brief Attach a worker canvas and render to it with WebGL2.
+ *
+ * Returns before the canvas is usable, like attach_worker(). Once it is ready,
+ * this creates a WebGL2 context with the defaults of create_webgl2_context(),
+ * calls setup once with that context current, then calls frame once per
+ * animation frame. Both callbacks receive the canvas, so they need not capture
+ * it. Failures are logged to the config's log stream and end the loop: a canvas
+ * error before ready, a context that cannot be created, or a callback that
+ * throws. stop() stops the loop and destroys the context.
+ *
+ * Use attach_worker() with on_ready() for other context attributes.
+ *
+ * @param config Worker configuration.
+ * @param setup Called once; return false to give up, so frame never runs.
+ * @param frame Called every animation frame; return false to stop the loop.
+ * @return The attached Canvas.
+ * @throws std::runtime_error When a callback is empty (nothing is attached) or
+ *         the canvas cannot be displayed or attached.
+ */
+Canvas attach_webgl2(WorkerConfig config,
+                     std::function<bool(Canvas&)> setup,
+                     std::function<bool(Canvas&)> frame);
 
 } // namespace canvas_host

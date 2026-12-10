@@ -19,14 +19,12 @@ export RATTLER_CACHE_DIR="${RATTLER_CACHE_DIR:-${DEPS}/rattler-cache}"
 
 MAMBA="${MAMBA:-micromamba}"
 REPO="${XEUS_CPP_REPO:-https://github.com/compiler-research/xeus-cpp.git}"
-# The 6.x channel ships LLVM 23, and only CppInterOp 2.0 accepts it; xeus-cpp's
-# cppinterop-v2.0 branch is the revision that uses CppInterOp 2.0's handle
-# types. build_kernel.sh applies the WebGL2/OffscreenCanvas option on top,
-# because that branch predates it.
-REV="${XEUS_CPP_REV:-887771d1be08761015e84809626ad302ca656c95}"
+# This xeus-cpp revision uses CppInterOp 2.0. The WebGL2/OffscreenCanvas
+# support from xeus-cpp PR 505 is applied below until it lands upstream.
+REV="${XEUS_CPP_REV:-2be8b6475e3f52de09c373722dfca351ef752d60}"
 
 # Emscripten 6.x forge channel.
-FORGE_CHANNEL="https://repo.prefix.dev/emscripten-forge-bot/emscripten-forge-6x"
+FORGE_CHANNEL="https://prefix.dev/emscripten-forge/6x"
 
 NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
@@ -83,92 +81,6 @@ fi
     -c "${FORGE_CHANNEL}" \
     -c https://prefix.dev/conda-forge \
     canvas-host
-
-# The 6.x channel ships no cppinterop, so it is built from source against the
-# channel's LLVM/Clang toolchain. CppInterOp must land before xeus-cpp is
-# configured, because xeus-cpp's find_package(CppInterOp) runs at configure
-# time.
-CPPINTEROP_SRC="${DEPS}/cppinterop"
-CPPINTEROP_BUILD="${DEPS}/cppinterop-build"
-CPPINTEROP_TABLEGEN_BUILD="${DEPS}/cppinterop-tblgen-build"
-CPPINTEROP_REPO="${CPPINTEROP_REPO:-https://github.com/compiler-research/CppInterOp.git}"
-CPPINTEROP_REV="${CPPINTEROP_REV:-b809aa93da4ad41524b723e28ab2c84a06bcafff}"  # v2.0.0
-
-if [[ ! -d "${CPPINTEROP_SRC}/.git" ]]; then
-    mkdir -p "${CPPINTEROP_SRC}"
-    git init -q "${CPPINTEROP_SRC}"
-    git -C "${CPPINTEROP_SRC}" remote add origin "${CPPINTEROP_REPO}"
-else
-    git -C "${CPPINTEROP_SRC}" remote set-url origin "${CPPINTEROP_REPO}"
-fi
-git -C "${CPPINTEROP_SRC}" fetch --depth 1 origin "${CPPINTEROP_REV}"
-git -C "${CPPINTEROP_SRC}" checkout -q -f FETCH_HEAD
-
-ACTUAL_CPPINTEROP_REV="$(git -C "${CPPINTEROP_SRC}" rev-parse HEAD)"
-if [[ "${ACTUAL_CPPINTEROP_REV}" != "${CPPINTEROP_REV}" ]]; then
-    echo "error: checked out ${ACTUAL_CPPINTEROP_REV:-nothing}, expected ${CPPINTEROP_REV}" >&2
-    exit 1
-fi
-
-# The wasm build cannot run a tablegen binary it compiles, so build
-# cppinterop-tblgen natively first and hand its path to the cross build.
-# llvmdev in environment-wasm-build.yml supplies the native LLVM/TableGen that
-# tblgen-only build links against.
-CPPINTEROP_NATIVE_LLVM_DIR="${CPPINTEROP_NATIVE_LLVM_DIR:-${BUILD_ENV}/lib/cmake/llvm}"
-if [[ ! -f "${CPPINTEROP_NATIVE_LLVM_DIR}/LLVMConfig.cmake" ]]; then
-    echo "error: ${CPPINTEROP_NATIVE_LLVM_DIR}/LLVMConfig.cmake is missing;" >&2
-    echo "       install llvmdev in ${BUILD_ENV} or set CPPINTEROP_NATIVE_LLVM_DIR" >&2
-    exit 1
-fi
-
-rm -rf "${CPPINTEROP_TABLEGEN_BUILD}"
-cmake \
-    -S "${CPPINTEROP_SRC}" \
-    -B "${CPPINTEROP_TABLEGEN_BUILD}" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCPPINTEROP_BUILD_TABLEGEN_ONLY=ON \
-    -DLLVM_DIR="${CPPINTEROP_NATIVE_LLVM_DIR}"
-cmake --build "${CPPINTEROP_TABLEGEN_BUILD}" --target cppinterop-tblgen -j "${NPROC}"
-
-# TableGen keeps its default RUNTIME_OUTPUT_DIRECTORY, which is the target's
-# build directory, not bin/.
-CPPINTEROP_TABLEGEN_EXE="$(find "${CPPINTEROP_TABLEGEN_BUILD}" -name cppinterop-tblgen -type f -print -quit)"
-if [[ -z "${CPPINTEROP_TABLEGEN_EXE}" || ! -x "${CPPINTEROP_TABLEGEN_EXE}" ]]; then
-    echo "error: native cppinterop-tblgen was not built in ${CPPINTEROP_TABLEGEN_BUILD}" >&2
-    exit 1
-fi
-
-rm -rf "${CPPINTEROP_BUILD}"
-# BUILD_SHARED_LIBS=ON is required: under Emscripten it makes CppInterOp emit
-# libclangCppInterOp.so, which is the artifact jupyterlite-xeus packs into the
-# kernel environment. The default static build ships .a only.
-PATH="${BUILD_ENV}/bin:${PATH}" emcmake cmake \
-    -S "${CPPINTEROP_SRC}" \
-    -B "${CPPINTEROP_BUILD}" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="${HOST_ENV}" \
-    -DCMAKE_FIND_ROOT_PATH="${HOST_ENV}" \
-    -DBUILD_SHARED_LIBS=ON \
-    -DLLVM_DIR="${HOST_ENV}/lib/cmake/llvm" \
-    -DClang_DIR="${HOST_ENV}/lib/cmake/clang" \
-    -DLLD_DIR="${HOST_ENV}/lib/cmake/lld" \
-    -DCPPINTEROP_TABLEGEN_EXE="${CPPINTEROP_TABLEGEN_EXE}" \
-    -DCPPINTEROP_ENABLE_TESTING=OFF
-
-PATH="${BUILD_ENV}/bin:${PATH}" cmake --build "${CPPINTEROP_BUILD}" \
-    --target install \
-    -j "${NPROC}"
-
-if ! find "${HOST_ENV}/lib/cmake" -maxdepth 1 -name 'CppInterOp*' -print -quit | grep -q .; then
-    echo "error: CppInterOp did not install lib/cmake/CppInterOp" >&2
-    exit 1
-fi
-# jupyterlite-xeus packs this file into the kernel environment, so a static
-# only install fails later and far less clearly, during the site build.
-if [[ ! -f "${HOST_ENV}/lib/libclangCppInterOp.so" ]]; then
-    echo "error: CppInterOp did not install lib/libclangCppInterOp.so" >&2
-    exit 1
-fi
 
 # The JIT loads each cell as a side module with RTLD_NOW. Link canvas_host into
 # the main kernel and export its symbols so incremental modules can resolve

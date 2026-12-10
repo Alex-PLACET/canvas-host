@@ -429,7 +429,7 @@ TEST_CASE("C++ wrapper stops the frame loop when the canvas stops", "[canvas_hos
     canvas.stop();
 }
 
-TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]")
+TEST_CASE("C++ wrapper rejects a frame loop or ready callback without a callback", "[canvas_host]")
 {
     test_reset();
     test_reset_frame();
@@ -439,6 +439,7 @@ TEST_CASE("C++ wrapper rejects a frame loop without a callback", "[canvas_host]"
     auto canvas = canvas_host::attach_worker(worker);
 
     REQUIRE_THROWS_AS(canvas.start_frame_loop(std::function<bool()>{}), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.on_ready(std::function<void()>{}), std::runtime_error);
     canvas.stop();
 }
 
@@ -552,6 +553,233 @@ TEST_CASE("A frame callback can stop its own loop", "[canvas_host]")
     canvas.stop();
 }
 
+TEST_CASE("on_ready runs its callback once, on the first ready frame", "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "ready-once";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    int calls = 0;
+    canvas.on_ready([&calls] { ++calls; });
+
+    // The canvas is still in transit: the wait keeps polling and runs nothing.
+    REQUIRE(calls == 0);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(calls == 0);
+
+    // The first frame that sees the canvas ready runs the callback and ends the wait.
+    test_script_int_result = 1;
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(calls == 1);
+    canvas.stop();
+}
+
+TEST_CASE("A canvas cannot create a context before it is ready", "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "context-early";
+    auto canvas = canvas_host::attach_worker(worker);
+
+    // Inline after attach the canvas is still in transit, so nothing is created.
+    REQUIRE_THROWS_AS(canvas_host::create_webgl2_context(canvas), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.register_canvas(), std::runtime_error);
+
+    test_script_int_result = 1;
+    REQUIRE(canvas_host::create_webgl2_context(canvas) == 42);
+    canvas.stop();
+}
+
+TEST_CASE("on_ready logs a canvas error and drops its callback", "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    std::ostringstream log;
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "ready-error";
+    worker.log_stream = &log;
+    auto canvas = canvas_host::attach_worker(worker);
+
+    int calls = 0;
+    canvas.on_ready([&calls] { ++calls; });
+
+    // The attach failed, so the canvas never becomes ready.
+    test_script_string_result = "storeAsGlobal is missing";
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(calls == 0);
+    REQUIRE(contains(log.str(), "canvas failed: storeAsGlobal is missing"));
+    test_script_string_result = "";
+    canvas.stop();
+}
+
+TEST_CASE("on_ready follows a moved canvas and can hand over to a frame loop", "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "ready-move";
+    auto first = canvas_host::attach_worker(worker);
+    canvas_host::Canvas second;
+
+    int frames = 0;
+    first.on_ready(
+        [&second, &frames]
+        {
+            second.start_frame_loop(
+                [&frames]
+                {
+                    ++frames;
+                    return true;
+                });
+        });
+    second = std::move(first);
+
+    // The loop the callback starts replaces the wait instead of being cancelled by it.
+    test_script_int_result = 1;
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(frames == 0);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(frames == 1);
+
+    second.stop();
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(frames == 1);
+}
+
+TEST_CASE("attach_webgl2 sets up once the canvas is ready, then renders each frame",
+          "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "webgl-flow";
+
+    const canvas_host::Canvas* seen = nullptr;
+    int setups = 0;
+    int frames = 0;
+    auto canvas = canvas_host::attach_webgl2(
+        worker,
+        [&](canvas_host::Canvas& current)
+        {
+            seen = &current;
+            ++setups;
+            return true;
+        },
+        [&](canvas_host::Canvas& current)
+        {
+            seen = &current;
+            ++frames;
+            return true;
+        });
+    canvas_host::Canvas moved = std::move(canvas);
+
+    // The canvas is still in transit: no context, no setup, no frames.
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(setups == 0);
+    REQUIRE(frames == 0);
+
+    // The first ready frame sets up and frames follow. The callbacks get the canvas
+    // where it lives now, not where it was attached.
+    test_script_int_result = 1;
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(setups == 1);
+    REQUIRE(frames == 0);
+    REQUIRE(seen == &moved);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(test_run_frame() == 1);
+    REQUIRE(setups == 1);
+    REQUIRE(frames == 2);
+    REQUIRE(seen == &moved);
+
+    // stop() ends the loop and destroys the context the library created.
+    REQUIRE_FALSE(test_webgl_destroyed);
+    moved.stop();
+    REQUIRE(test_webgl_destroyed);
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(frames == 2);
+}
+
+TEST_CASE("attach_webgl2 gives up when setup declines or no context can be created",
+          "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+    test_script_int_result = 1;
+
+    std::ostringstream log;
+    canvas_host::WorkerConfig worker;
+    worker.log_stream = &log;
+
+    int setups = 0;
+    int frames = 0;
+    auto frame = [&frames](canvas_host::Canvas&)
+    {
+        ++frames;
+        return true;
+    };
+
+    // A setup that returns false ends the loop before the first frame.
+    worker.canvas_id = "webgl-declined";
+    auto declined = canvas_host::attach_webgl2(
+        worker,
+        [&setups](canvas_host::Canvas&)
+        {
+            ++setups;
+            return false;
+        },
+        frame);
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(setups == 1);
+    REQUIRE(frames == 0);
+
+    // Without a context there is nothing to set up.
+    worker.canvas_id = "webgl-no-context";
+    test_webgl_create_result = 0;
+    auto contextless = canvas_host::attach_webgl2(
+        worker,
+        [&setups](canvas_host::Canvas&)
+        {
+            ++setups;
+            return true;
+        },
+        frame);
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(setups == 1);
+    REQUIRE(frames == 0);
+    REQUIRE(contains(log.str(), "WebGL2 context creation failed"));
+
+    // Empty callbacks are rejected before anything is attached.
+    test_reset();
+    REQUIRE_THROWS_AS(canvas_host::attach_webgl2(worker, {}, frame), std::runtime_error);
+    REQUIRE(std::string_view(test_last_html()).empty());
+}
+
+TEST_CASE("A throwing frame callback is logged with its message and ends the loop", "[canvas_host]")
+{
+    test_reset();
+    test_reset_frame();
+
+    std::ostringstream log;
+    canvas_host::WorkerConfig worker;
+    worker.canvas_id = "frame-throws";
+    worker.log_stream = &log;
+    auto canvas = canvas_host::attach_worker(worker);
+
+    canvas.start_frame_loop([]() -> bool { throw std::runtime_error("shader setup failed"); });
+
+    REQUIRE(test_run_frame() == 0);
+    REQUIRE(contains(log.str(), "frame callback threw: shader setup failed"));
+    canvas.stop();
+}
+
 TEST_CASE("A stopped canvas rejects new work", "[canvas_host]")
 {
     test_reset();
@@ -567,6 +795,7 @@ TEST_CASE("A stopped canvas rejects new work", "[canvas_host]")
     REQUIRE_THROWS_AS(canvas.send(canvas_host::nl::json{{"type", "x"}}), std::runtime_error);
     REQUIRE_THROWS_AS(canvas.register_canvas(), std::runtime_error);
     REQUIRE_THROWS_AS(canvas.start_frame_loop([] { return true; }), std::runtime_error);
+    REQUIRE_THROWS_AS(canvas.on_ready([] {}), std::runtime_error);
 }
 
 TEST_CASE("Reattaching an ID leaves the newer canvas untouched", "[canvas_host]")

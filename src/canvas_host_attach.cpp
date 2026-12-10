@@ -86,6 +86,30 @@ Canvas attach_worker(WorkerConfig config)
                   config.log_stream);
 }
 
+Canvas attach_webgl2(WorkerConfig config,
+                     std::function<bool(Canvas&)> setup,
+                     std::function<bool(Canvas&)> frame)
+{
+    // Checked before attaching, so a bad call leaves no canvas in the notebook.
+    if (!setup || !frame)
+    {
+        throw std::runtime_error("canvas-host: attach_webgl2() needs setup and frame callbacks");
+    }
+
+    Canvas attached = attach_worker(std::move(config));
+    attached.run_when_ready(
+        [setup = std::move(setup), frame = std::move(frame)](Canvas& canvas) mutable
+        {
+            // create_webgl2_context() logs its own failures.
+            canvas.m_gl_context = create_webgl2_context(canvas);
+            if (canvas.m_gl_context != 0 && setup(canvas))
+            {
+                canvas.start_loop(std::move(frame));
+            }
+        });
+    return attached;
+}
+
 Canvas attach_main(MainConfig config)
 {
     detail::validate_canvas_dimensions(config);

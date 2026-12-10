@@ -199,6 +199,12 @@ int EmJsResult<int>::value()
             return test_script_int_result != 0 ? 0 : 1;
         }
     }
+    // A canvas has an error exactly when the test supplied its message, so a
+    // canvas can be unready and failed at once, as after a failed attach.
+    if (std::string_view("canvas_host_info_has_error") == current_em_js_name)
+    {
+        return test_script_string_result && *test_script_string_result ? 1 : 0;
+    }
     return test_script_int_result;
 }
 

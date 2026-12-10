@@ -18,7 +18,7 @@ emcmake cmake -S . -B build \
 emmake make -C build -j"${CPU_COUNT}" install
 
 # Build the side module shipped for consumers that load canvas-host dynamically.
-emcc "${PREFIX}/lib/libcanvas_host_c.a" \
+emcc -Wl,--whole-archive "${PREFIX}/lib/libcanvas_host_c.a" -Wl,--no-whole-archive \
     ${EM_FORGE_SIDE_MODULE_LDFLAGS:--sSIDE_MODULE=1 -sERROR_ON_UNDEFINED_SYMBOLS=0} \
     -fwasm-exceptions \
     -sSUPPORT_LONGJMP=wasm \

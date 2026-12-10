@@ -145,10 +145,49 @@ canvas.stop();
 The destructor calls `stop()`, so the explicit call is optional. Stopping closes the browser
 channels, removes the canvas from `Module.GL.offscreenCanvases`, and is safe to call more than once.
 
-`require_ready()` never waits. It throws until the transfer or initialization has
-completed, which makes it safe to rerun the cell. When a call site cannot tolerate that, drive setup
-from `start_frame_loop()` and finish it on the first frame where `ready()` is true (the example
-notebook does this), rather than blocking the interpreter.
+`require_ready()` never waits: it throws until the transfer or initialization has completed, which
+makes it safe to rerun the cell. A cell cannot wait for the canvas either. The browser transfers it
+to the kernel worker as a message, and the worker cannot receive messages while a cell runs.
+
+To attach and render WebGL2 in a single cell, as the example notebook does, use `attach_webgl2()`.
+Once the canvas is ready it creates a WebGL2 context with the default attributes of
+`create_webgl2_context()`, calls `setup` once, then calls `frame` every animation frame. Both
+callbacks receive the canvas. `setup` returns `false` to give up and `frame` returns `false` to stop
+the loop; `stop()` destroys the context:
+
+```cpp
+auto canvas = canvas_host::attach_webgl2(
+    config,
+    [](canvas_host::Canvas& canvas) {
+        // Create shaders and buffers; the context is current.
+        canvas.start_events();
+        return true;
+    },
+    [](canvas_host::Canvas& canvas) {
+        // Draw one frame.
+        return true;
+    });
+```
+
+For other context attributes or other kinds of canvas, wait with `on_ready()` instead. It runs a
+callback once, on the first animation frame where `ready()` is true:
+
+```cpp
+auto canvas = canvas_host::attach_worker(config);
+
+canvas.on_ready([&] {
+    int context = canvas_host::create_webgl2_context(canvas, true);  // with an alpha channel
+    canvas.start_events();
+    canvas.start_frame_loop([&] {
+        render();
+        return true;
+    });
+});
+```
+
+If the canvas reports an error first, the error is logged and the callbacks never run.
+`on_ready()` waits in the canvas's frame loop (see below), so start your own loop from its callback,
+not before it.
 
 Set `config.display = false` when the caller displays the canvas itself, or set
 `config.display_hook` to receive the generated HTML instead of the notebook display. The status
@@ -166,9 +205,8 @@ config.display_hook = [](std::string_view html) {
 after `register_canvas()`. Libraries that locate their surface by selector, such as VTK's
 `vtkRenderWindow::SetCanvasSelector`, can take it unchanged.
 
-`emscripten_request_animation_frame_loop` resolves its callback through the main module's function
-table, so a side module cannot schedule its own. `start_frame_loop()` schedules the callback from
-canvas-host, which is linked into the kernel:
+`start_frame_loop()` schedules a callback once per display frame, whether canvas-host is linked into
+the kernel or loaded as a side module:
 
 ```cpp
 canvas.start_frame_loop([&] {
@@ -181,6 +219,9 @@ canvas.stop_frame_loop();
 
 One loop runs per canvas; starting another replaces the callback. A throwing callback is logged and
 stops the loop, and `stop()` also stops it.
+
+Loading canvas-host as a side module requires a Content Security Policy that permits `unsafe-eval`:
+Emscripten evaluates its `EM_JS` bodies when loading the module.
 
 canvas-host also defines `__cxa_thread_atexit`, which the kernel does not export. Side modules that
 link C++ libraries with thread-local destructors would otherwise fail to load with an unresolved

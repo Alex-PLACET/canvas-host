@@ -257,10 +257,7 @@ const char* canvas_host_selector(const canvas_host_canvas* canvas);
  * @brief Run a callback once per display frame.
  *
  * The callback runs until it returns zero or canvas_host_stop_frame_loop() is
- * called. This is the supported way to drive a graphics library's event loop
- * from a side module: emscripten_request_animation_frame_loop resolves its
- * callback through the main module's function table, so a library cannot
- * schedule its own callback, but this entry point lives in the main module.
+ * called. This can drive a graphics library's event loop from a side module.
  *
  * Only one loop runs per canvas; starting another replaces the callback.
  *

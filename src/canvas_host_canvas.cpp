@@ -149,9 +149,8 @@ EM_JS(double, canvas_host_info_dpr, (const char* info_name, const char* owner), 
 
 // Stops the canvas: posts the stop message, removes the OffscreenCanvas from
 // Module.GL, and drops the event file. The owner check keeps a stale handle from
-// tearing down a newer attach. Main-module linking only: as a side module,
-// Emscripten's dynamic linker evals EM_JS bodies at load time, which a CSP
-// without 'unsafe-eval' blocks.
+// tearing down a newer attach. When loaded as a side module, Emscripten evals
+// EM_JS bodies at load time, which a CSP without 'unsafe-eval' blocks.
 // clang-format off
 // clang-format would rewrite the JS body (operators, arrow functions).
 EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_name,
@@ -192,14 +191,31 @@ EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_nam
 });
 // clang-format on
 
+// Describes the exception being handled; call only from a catch block.
+std::string current_exception_message()
+{
+    try
+    {
+        throw;
+    }
+    catch (const std::exception& error)
+    {
+        return error.what();
+    }
+    catch (...)
+    {
+        return "unknown exception";
+    }
+}
+
 } // namespace
 
 std::ostream* Canvas::log_stream() const { return m_log_stream; }
 
 struct Canvas::FrameLoop
 {
-    std::function<bool()> frame; /**< User callback. */
-    Canvas* owner;               /**< Owning canvas, or nullptr once cancelled. */
+    std::function<bool(Canvas&)> frame; /**< Callback, given the owning canvas. */
+    Canvas* owner;                      /**< Owning canvas, or nullptr once cancelled. */
 };
 
 Canvas::Canvas(Mode mode,
@@ -246,6 +262,7 @@ Canvas::Canvas(Canvas&& other) noexcept
     , m_frame_loop(std::exchange(other.m_frame_loop, nullptr))
     , m_events_offset(std::exchange(other.m_events_offset, 0))
     , m_stopped(std::exchange(other.m_stopped, true))
+    , m_gl_context(std::exchange(other.m_gl_context, 0))
 {
     if (m_frame_loop)
     {
@@ -280,6 +297,7 @@ Canvas& Canvas::operator=(Canvas&& other) noexcept
     m_frame_loop = std::exchange(other.m_frame_loop, nullptr);
     m_events_offset = std::exchange(other.m_events_offset, 0);
     m_stopped = std::exchange(other.m_stopped, true);
+    m_gl_context = std::exchange(other.m_gl_context, 0);
     if (m_frame_loop)
     {
         m_frame_loop->owner = this;
@@ -368,9 +386,9 @@ void Canvas::require_ready() const
     {
         return;
     }
-    throw std::runtime_error("canvas-host: the canvas is not ready yet. "
-                             "Run the attach cell, wait for the output to render, then run "
-                             "this cell.");
+    throw std::runtime_error("canvas-host: the canvas is not ready yet. It is only ready after "
+                             "the cell that attaches it returns: run this code from "
+                             "Canvas::on_ready() or from a later cell.");
 }
 
 void Canvas::register_canvas() const
@@ -522,13 +540,47 @@ void Canvas::start_frame_loop(std::function<bool()> frame)
     {
         throw std::runtime_error("canvas-host: start_frame_loop() needs a callback");
     }
+    start_loop([frame = std::move(frame)](Canvas&) { return frame(); });
+}
 
+void Canvas::on_ready(std::function<void()> callback)
+{
+    require_live();
+    if (!callback)
+    {
+        throw std::runtime_error("canvas-host: on_ready() needs a callback");
+    }
+    run_when_ready([callback = std::move(callback)](Canvas&) { callback(); });
+}
+
+void Canvas::run_when_ready(std::function<void(Canvas&)> callback)
+{
+    // The wait reaches the canvas through the loop's owner, not through this
+    // object, so it follows the canvas when it is moved.
+    start_loop(
+        [callback = std::move(callback)](Canvas& canvas)
+        {
+            if (canvas.ready())
+            {
+                callback(canvas);
+                return false;
+            }
+            if (canvas.has_error())
+            {
+                detail::log(canvas.m_log_stream,
+                            std::format("canvas-host: canvas failed: {}", canvas.error()));
+                return false;
+            }
+            return true;
+        });
+}
+
+void Canvas::start_loop(std::function<bool(Canvas&)> frame)
+{
+    require_live();
     stop_frame_loop();
     m_frame_loop = new FrameLoop{std::move(frame), this};
 
-    // emscripten_request_animation_frame_loop resolves its callback through
-    // getWasmTableEntry, which indexes the main module's table. This function
-    // lives in the main module, so the pointer is already a valid index there.
     emscripten_request_animation_frame_loop(&Canvas::frame_tick, m_frame_loop);
 }
 
@@ -552,13 +604,15 @@ bool Canvas::frame_tick(double, void* user)
     {
         try
         {
-            keep_running = loop->frame();
+            keep_running = loop->frame(*loop->owner);
         }
         catch (...)
         {
             if (loop->owner)
             {
-                detail::log(loop->owner->m_log_stream, "canvas-host: frame callback threw");
+                detail::log(loop->owner->m_log_stream,
+                            std::format("canvas-host: frame callback threw: {}",
+                                        current_exception_message()));
             }
             keep_running = false;
         }
@@ -597,6 +651,13 @@ void Canvas::stop()
     if (m_id.empty() || m_stopped)
     {
         return;
+    }
+
+    // Destroy the context before the teardown unregisters the canvas.
+    if (m_gl_context != 0)
+    {
+        destroy_webgl2_context(m_gl_context);
+        m_gl_context = 0;
     }
 
     const std::string events_file =
