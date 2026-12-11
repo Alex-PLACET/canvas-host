@@ -81,6 +81,9 @@ namespace CanvasHostRuntime {
         readonly pending: ControlMessage[];
         /** Removes all DOM listeners when the instance is closed. */
         readonly abort: AbortController;
+        /** Native resize container and observer, when enabled by the worker. */
+        resizeContainer?: HTMLDivElement;
+        resizeObserver?: ResizeObserver | null;
         /** True once the instance has been stopped or replaced. */
         closed: boolean;
     }

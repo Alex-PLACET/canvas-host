@@ -297,6 +297,43 @@ test("worker attach stores the canvas and normalizes pointer events", async () =
     await waitFor(() => CanvasHost.get(id) === undefined);
 });
 
+test("worker resize updates the displayed size and pointer coordinates", async () => {
+    const id = "worker-resize";
+    const canvas = addCanvas(id);
+    globalThis.storeAsGlobal = async (value, name) => { globalThis[name] = value; };
+    await CanvasHost.attach({
+        mode: "worker", id, globalName: "__test_resize_canvas", width: 100, height: 50
+    });
+
+    const control = new BroadcastChannel("canvas-host-control");
+    const events = new BroadcastChannel("canvas-host-events");
+    control.postMessage({ type: "resize", target: id, width: 321, height: 181, dpr: 2 });
+    await waitFor(() => canvas.style.width === "160.5px" && canvas.style.height === "90.5px");
+    canvas.cssWidth = 160.5;
+    canvas.cssHeight = 90.5;
+
+    const eventPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("pointer event was not posted")), 2000);
+        events.onmessage = event => {
+            if (event.data?.target === id && event.data?.type === "pointermove") {
+                clearTimeout(timer);
+                resolve(event.data);
+            }
+        };
+    });
+    canvas.dispatchEvent(pointerEvent("pointermove", { clientX: 90.25, clientY: 50.25 }));
+    const event = await eventPromise;
+    assert.deepEqual(
+        [event.deviceX, event.deviceY, event.pixelWidth, event.pixelHeight, event.dpr],
+        [160.5, 90.5, 321, 181, 2]
+    );
+
+    control.close();
+    events.close();
+    CanvasHost.stop(id);
+    await waitFor(() => CanvasHost.get(id) === undefined);
+});
+
 test("main attach resolves nested start args and stops the app", async () => {
     const id = "main-args";
     addCanvas(id);

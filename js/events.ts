@@ -3,19 +3,19 @@
  */
 
 namespace CanvasHostRuntime {
+    export function postEvent(instance: CanvasHostInstance, message: Record<string, unknown>): void {
+        if (instance.eventPort) {
+            instance.eventPort.postMessage(message);
+        } else {
+            instance.events.postMessage(message);
+        }
+    }
+
     export function attachInput(instance: CanvasHostInstance): void {
-        const { id, canvas, events, abort } = instance;
+        const { id, canvas, abort } = instance;
         const signal = abort.signal;
 
-        // Build one message per event instead of temporary payload objects.
-        const post = (message: Record<string, unknown>): void => {
-            const port = instance.eventPort;
-            if (port) {
-                port.postMessage(message);
-            } else {
-                events.postMessage(message);
-            }
-        };
+        const post = (message: Record<string, unknown>): void => postEvent(instance, message);
 
         const begin = (type: string): Record<string, unknown> => ({
             target: id,

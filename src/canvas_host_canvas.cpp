@@ -325,7 +325,7 @@ int Canvas::pixel_height() const { return pixel_dimension(1, m_height); }
 
 double Canvas::device_pixel_ratio() const
 {
-    if (m_mode == Mode::MainThreadApp && !m_id.empty())
+    if (!m_id.empty())
     {
         const std::string info_name = detail::info_global(m_id);
         const double ratio = canvas_host_info_dpr(info_name.c_str(), m_owner.c_str());
@@ -334,11 +334,28 @@ double Canvas::device_pixel_ratio() const
             return ratio;
         }
     }
-    // The worker kernel may resize its OffscreenCanvas itself, so derive the
-    // ratio from the backing store there.
+    // Fall back to the backing store while the page has not reported its DPR.
     const int width = pixel_width();
     return m_width > 0 && width > 0 ? static_cast<double>(width) / static_cast<double>(m_width)
                                     : detail::kDefaultDevicePixelRatio;
+}
+
+void Canvas::sync_size(int pixel_width, int pixel_height) const
+{
+    require_live();
+    if (!is_worker())
+    {
+        throw std::runtime_error("canvas-host: sync_size is worker-only");
+    }
+    require_ready();
+    if (pixel_width <= 0 || pixel_height <= 0)
+    {
+        throw std::runtime_error("canvas-host: canvas dimensions must be positive");
+    }
+    send(nl::json{{"type", "resize"},
+                  {"width", pixel_width},
+                  {"height", pixel_height},
+                  {"dpr", device_pixel_ratio()}});
 }
 
 std::string Canvas::selector() const { return m_id.empty() ? std::string() : "#" + m_id; }

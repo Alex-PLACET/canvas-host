@@ -145,6 +145,14 @@ canvas.stop();
 The destructor calls `stop()`, so the explicit call is optional. Stopping closes the browser
 channels, removes the canvas from `Module.GL.offscreenCanvases`, and is safe to call more than once.
 
+After resizing a worker canvas's backing store, call `canvas.sync_size(width, height)` with the
+new device-pixel dimensions. The page updates the CSS size and input metrics using the canvas's
+device-pixel ratio.
+For mouse resizing, a worker can send `{"type":"set-resizable","enabled":true}` with
+`canvas.send()`. The grip can also be focused and resized with the arrow keys. The page emits
+`resize` events with `width` and `height` in device pixels; the worker must apply them to its
+backing store. Send `enabled:false` to remove the grip.
+
 `require_ready()` never waits: it throws until the transfer or initialization has completed, which
 makes it safe to rerun the cell. A cell cannot wait for the canvas either. The browser transfers it
 to the kernel worker as a message, and the worker cannot receive messages while a cell runs.
@@ -339,8 +347,8 @@ All events carry `target`, `type`, and `eventTime`; the target identifies the ca
 are active. Pointer and wheel events include CSS and device coordinates plus the canvas geometry.
 Keyboard events add `key`, `code`, `keyCode`, and `repeat`; wheel events add `dx`, `dy`, and
 `deltaMode`; keypress events also include `charCode`. Supported types are `pointerdown`,
-`pointermove`, `pointerup`, `pointercancel`, `wheel`, `keydown`, `keyup`, `keypress`, `focus`, and
-`blur`.
+`pointermove`, `pointerup`, `pointercancel`, `wheel`, `keydown`, `keyup`, `keypress`, `focus`,
+`blur`, and `resize` when mouse resizing is enabled.
 
 `eventTime` is the DOM capture time in epoch milliseconds
 (`performance.timeOrigin + performance.now()`).

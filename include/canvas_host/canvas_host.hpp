@@ -194,6 +194,14 @@ public:
     double device_pixel_ratio() const;
 
     /**
+     * @brief Synchronize the page size and input metrics after resizing a worker canvas.
+     * @param pixel_width Current backing-store width in device pixels.
+     * @param pixel_height Current backing-store height in device pixels.
+     * @throws std::runtime_error If the canvas is not a ready worker canvas.
+     */
+    void sync_size(int pixel_width, int pixel_height) const;
+
+    /**
      * @brief Return the CSS selector that resolves this canvas in Emscripten.
      *
      * After register_canvas(), Emscripten resolves this selector to the
