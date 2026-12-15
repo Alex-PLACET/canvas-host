@@ -56,10 +56,13 @@ std::string html_escape(std::string_view text)
 }
 
 // The status listener records the readiness, error and metrics messages the page
-// reports by writing them onto the info object.
+// reports by writing them onto the info object. Like every EM_JS body, these convert
+// their pointer parameters with Number() first (see canvas_host_canvas.cpp).
 // clang-format off
 EM_JS(void, canvas_host_install_status_listener, (const char* info_name, const char* owner,
                                                   const char* id, const char* channel_name), {
+    info_name = Number(info_name); owner = Number(owner); id = Number(id);
+    channel_name = Number(channel_name);
     const name = UTF8ToString(info_name);
     const previous = globalThis[name];
     if (previous) {
@@ -90,6 +93,7 @@ EM_JS(void, canvas_host_install_status_listener, (const char* info_name, const c
 });
 
 EM_JS(void, canvas_host_remove_status_listener, (const char* info_name, const char* owner), {
+    info_name = Number(info_name); owner = Number(owner);
     const name = UTF8ToString(info_name);
     const raw = globalThis[name];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;

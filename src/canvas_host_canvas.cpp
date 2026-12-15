@@ -28,6 +28,10 @@ namespace canvas_host
 namespace
 {
 
+// Under MEMORY64 (wasm64) a pointer parameter reaches an EM_JS body as a BigInt, and
+// Emscripten's string helpers and typed-array indexing reject BigInt. Every body below
+// converts its pointer parameters with Number() first, which is the identity on wasm32.
+//
 // The state queries below take C arguments and are polled every frame by ready()
 // and pixel_dimension().
 
@@ -35,6 +39,7 @@ namespace
 // reuse one BroadcastChannel instead of constructing one per message.
 // clang-format off
 EM_JS(void, canvas_host_post_control, (const char* key, const char* channel_name, const char* json), {
+    key = Number(key); channel_name = Number(channel_name); json = Number(json);
     const cacheKey = UTF8ToString(key);
     if (!globalThis[cacheKey]) {
         globalThis[cacheKey] = new BroadcastChannel(UTF8ToString(channel_name));
@@ -48,6 +53,9 @@ EM_JS(void, canvas_host_post_control, (const char* key, const char* channel_name
 EM_JS(int, ch_js_start_events, (const char* info_name, const char* owner, const char* id,
                                       const char* events_file, const char* channel_name,
                                       int capacity, char* error_out, int error_capacity), {
+    info_name = Number(info_name); owner = Number(owner); id = Number(id);
+    events_file = Number(events_file); channel_name = Number(channel_name);
+    error_out = Number(error_out);
     const raw = globalThis[UTF8ToString(info_name)];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
     if (!info) {
@@ -79,6 +87,7 @@ EM_JS(int, ch_js_start_events, (const char* info_name, const char* owner, const 
 // Registers the transferred OffscreenCanvas with Emscripten. Returns 0 on
 // success, otherwise non-zero and writes the reason into error_out.
 EM_JS(int, ch_js_register, (const char* global_name, const char* id, char* error_out, int capacity), {
+    global_name = Number(global_name); id = Number(id); error_out = Number(error_out);
     const set_error = message => {
         stringToUTF8(message, error_out, capacity);
         return 1;
@@ -99,6 +108,7 @@ EM_JS(int, ch_js_register, (const char* global_name, const char* id, char* error
 
 // clang-format off
 EM_JS(int, canvas_host_info_ready, (const char* info_name, const char* owner, const char* global_name), {
+    info_name = Number(info_name); owner = Number(owner); global_name = Number(global_name);
     const raw = globalThis[UTF8ToString(info_name)];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
     if (!info || !info.ready) return 0;
@@ -108,6 +118,7 @@ EM_JS(int, canvas_host_info_ready, (const char* info_name, const char* owner, co
 });
 
 EM_JS(int, canvas_host_info_has_error, (const char* info_name, const char* owner), {
+    info_name = Number(info_name); owner = Number(owner);
     const raw = globalThis[UTF8ToString(info_name)];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
     return info && info.error ? 1 : 0;
@@ -116,6 +127,7 @@ EM_JS(int, canvas_host_info_has_error, (const char* info_name, const char* owner
 // Writes an empty string when there is no error, so callers can treat "" as the
 // failure message without a second query.
 EM_JS(void, canvas_host_info_error, (const char* info_name, const char* owner, char* out, int capacity), {
+    info_name = Number(info_name); owner = Number(owner); out = Number(out);
     const raw = globalThis[UTF8ToString(info_name)];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
     const message = info && info.error ? String(info.error) : '';
@@ -126,6 +138,8 @@ EM_JS(void, canvas_host_info_error, (const char* info_name, const char* owner, c
 // consistently. The transferred OffscreenCanvas (worker) wins over the info
 // object's reported size.
 EM_JS(void, canvas_host_info_pixel_size, (const char* info_name, const char* owner, const char* global_name, int* out), {
+    info_name = Number(info_name); owner = Number(owner);
+    global_name = Number(global_name); out = Number(out);
     const canvas = () => {
         const globalName = UTF8ToString(global_name);
         return globalName && globalThis[globalName] ? globalThis[globalName] : null;
@@ -141,6 +155,7 @@ EM_JS(void, canvas_host_info_pixel_size, (const char* info_name, const char* own
 });
 
 EM_JS(double, canvas_host_info_dpr, (const char* info_name, const char* owner), {
+    info_name = Number(info_name); owner = Number(owner);
     const raw = globalThis[UTF8ToString(info_name)];
     const info = raw && raw.owner === UTF8ToString(owner) ? raw : null;
     return info && info.dpr ? info.dpr : 0;
@@ -157,6 +172,10 @@ EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_nam
                                   const char* id, const char* info_name,
                                   const char* events_file, const char* control_key,
                                   const char* control_channel, const char* owner), {
+    stop_json = Number(stop_json); global_name = Number(global_name); id = Number(id);
+    info_name = Number(info_name); events_file = Number(events_file);
+    control_key = Number(control_key); control_channel = Number(control_channel);
+    owner = Number(owner);
     const key = UTF8ToString(control_key);
     const cached = globalThis[key];
     delete globalThis[key];
