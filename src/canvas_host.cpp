@@ -462,15 +462,18 @@ void canvas_host_stop(canvas_host_canvas* canvas)
  * @brief Provide the thread-local destructor hook libc++abi expects.
  *
  * C++ libraries compiled with thread-local destructors import this symbol.
- * Emscripten's kernel does not export it, so a side module that links such a
- * library fails to load with an unresolved symbol. canvas-host is always linked
- * into the kernel, so defining it here makes it available to those modules.
- * Thread-local destructors are registered like static destructors, which is
- * correct for this single-threaded build.
+ * A kernel that does not export it makes a side module that links such a
+ * library fail to load with an unresolved symbol, so this fallback makes it
+ * available to those modules. Thread-local destructors are registered like
+ * static destructors, which is correct for this single-threaded build.
+ *
+ * The definition is weak: a kernel linked with every libc++abi member
+ * (MAIN_MODULE=1) already provides the real one, which wins, and defining it
+ * twice would be a duplicate-symbol link error.
  */
 int __cxa_atexit(void (*)(void*), void*, void*);
 
-int __cxa_thread_atexit(void (*destructor)(void*), void* object, void* dso)
+__attribute__((weak)) int __cxa_thread_atexit(void (*destructor)(void*), void* object, void* dso)
 {
     return __cxa_atexit(destructor, object, dso);
 }
