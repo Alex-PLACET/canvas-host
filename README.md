@@ -377,6 +377,26 @@ Both throw for unknown or closed canvases.
 - Input events are queued in the Emscripten filesystem. The queue is capped at 1 MiB; new events are
   dropped while it is full, so poll regularly.
 - `Canvas::send()` and `canvas_host_send_json()` require a JSON object and an attached canvas.
+- `Canvas::send_binary(metadata, data, size)` and `canvas_host_send_binary(canvas, json, data, size)`
+  deliver the same control message with `message.data` set to a `Uint8Array`. Omit `data` from
+  the metadata. The bytes are copied out of Wasm before return.
+- A main-mode factory can return `directControl: { type: "plot", port: channel.port1 }`
+  after giving `channel.port2` to its worker. When xeus supports `storeAsGlobal`, sends of
+  that type after readiness go straight from kernel to worker, transferring byte buffers.
+  Keep `handleCanvasMessage` for pre-ready sends and hosts without port transfer. Other
+  types, stop, and apps with a custom control handler use BroadcastChannel as before.
+- To bound direct binary traffic, set `recycle: true` in `directControl`. After consuming
+  each payload, return its buffer exactly once on the same port:
+  `port.postMessage(message.data.buffer, [message.data.buffer])`. The kernel reuses
+  equal-size buffers. In-flight and idle buffers each have a 32-buffer, 8 MiB limit.
+  Override either default in `directControl.limits` using `inflightBuffers`, `inflightBytes`,
+  `poolBuffers`, and `poolBytes`. Use positive safe integers, or zero for either pool
+  limit to disable retention. One payload larger than `inflightBytes` can travel alone.
+- Use `Canvas::try_send_binary` (false when full) or `canvas_host_try_send_binary`
+  (1 sent, -1 full, 0 error). On full, yield to the event loop before retrying;
+  don't spin. Keep later controls behind the unsent payload when order matters.
+  Ordinary `send_binary` throws in C++ or returns 0 in C if full. Without recycling
+  there is no credit limit.
 - The C and C++ APIs are not thread-safe. Call them from the interpreter/worker thread that owns the
   Emscripten runtime.
 

@@ -448,6 +448,33 @@ int canvas_host_send_json(canvas_host_canvas* canvas, const char* json)
                                  });
 }
 
+int canvas_host_send_binary(canvas_host_canvas* canvas,
+                            const char* metadata,
+                            const void* data,
+                            size_t size)
+{
+    return canvas_host_try_send_binary(canvas, metadata, data, size) == 1;
+}
+
+int canvas_host_try_send_binary(canvas_host_canvas* canvas,
+                                const char* metadata,
+                                const void* data,
+                                size_t size)
+{
+    return canvas_operation<int>(
+        canvas,
+        0,
+        [&]
+        {
+            if (!metadata || !*metadata)
+            {
+                throw std::invalid_argument(std::string(kJsonNullError));
+            }
+            return canvas->canvas.try_send_binary(nlohmann::json::parse(metadata), data, size) ? 1
+                                                                                               : -1;
+        });
+}
+
 void canvas_host_stop(canvas_host_canvas* canvas)
 {
     if (!canvas)

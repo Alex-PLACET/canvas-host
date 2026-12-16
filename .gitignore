@@ -17,3 +17,7 @@ js/build/
 **/files/*.so
 **/files/*.json
 !**/files/canvas-host.js
+!**/files/rerun_host.js
+!**/files/rerun_worker.js
+**/files/*.rrd
+__pycache__/

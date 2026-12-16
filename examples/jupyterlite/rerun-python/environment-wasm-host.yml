@@ -1,0 +1,15 @@
+# The xeus-python kernel of the example: stock emscripten-forge packages, plus canvas-host
+# from the local channel that build.sh builds.
+name: rerun-python-wasm-host
+channels:
+  - https://prefix.dev/emscripten-forge/6x
+  - https://prefix.dev/conda-forge
+dependencies:
+  - xeus-python
+  - python=3.14
+  - numpy
+  - pyarrow
+  - attrs
+  - typing_extensions
+  - pillow
+  - canvas-host

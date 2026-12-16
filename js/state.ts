@@ -277,12 +277,15 @@ namespace CanvasHostRuntime {
         width: number,
         height: number,
         dpr: number,
-        statusText: string
+        statusText: string,
+        directType?: string
     ): void {
         if (instance.closed) {
             return;
         }
-        postStatus(instance, "ready", { width, height, dpr });
+        const recycle = !!directType && instance.app?.directControl?.recycle === true;
+        const limits = recycle ? instance.app?.directControl?.limits : undefined;
+        postStatus(instance, "ready", { width, height, dpr, directType, recycle, limits });
         setStatus(instance.id, statusText);
     }
 

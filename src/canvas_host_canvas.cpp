@@ -38,13 +38,44 @@ namespace
 // Posts one control message, caching the channel per owner so repeated sends
 // reuse one BroadcastChannel instead of constructing one per message.
 // clang-format off
-EM_JS(void, canvas_host_post_control, (const char* key, const char* channel_name, const char* json), {
+EM_JS(int, canvas_host_post_control, (const char* key, const char* channel_name, const char* json,
+                                      const void* data, size_t size, const char* info_name), {
     key = Number(key); channel_name = Number(channel_name); json = Number(json);
     const cacheKey = UTF8ToString(key);
+    const message = JSON.parse(UTF8ToString(json));
+    const info = globalThis[UTF8ToString(Number(info_name))];
+    const direct = info && info.direct && cacheKey === '__canvas_host_control_' + info.owner &&
+        message.type === info.directType &&
+        message.type !== 'stop' && (!message.target || message.target === info.id);
+    const flow = direct && data && info.flow;
+    size = Number(size);
+    if (data) {
+        const start = Number(data);
+        // Admit an oversized payload only when the channel is otherwise empty.
+        if (flow && flow.pending.length &&
+            (flow.pending.length >= flow.limit || flow.bytes + size > flow.budget)) return 1;
+        const index = flow ? flow.pool.findIndex(buffer => buffer.byteLength === size) : -1;
+        if (index >= 0) {
+            message.data = new Uint8Array(flow.pool.splice(index, 1)[0]);
+            flow.pooled -= size;
+            message.data.set(HEAPU8.subarray(start, start + size));
+        } else {
+            message.data = HEAPU8.slice(start, start + size);
+        }
+    }
+    if (direct) {
+        info.direct.postMessage(message, data ? [message.data.buffer] : []);
+        if (flow) {
+            flow.pending.push(size);
+            flow.bytes += size;
+        }
+        return 0;
+    }
     if (!globalThis[cacheKey]) {
         globalThis[cacheKey] = new BroadcastChannel(UTF8ToString(channel_name));
     }
-    globalThis[cacheKey].postMessage(JSON.parse(UTF8ToString(json)));
+    globalThis[cacheKey].postMessage(message);
+    return 0;
 });
 
 // Installs the event-queue channel. Returns 0 on success, otherwise non-zero and
@@ -204,6 +235,7 @@ EM_JS(void, canvas_host_teardown, (const char* stop_json, const char* global_nam
 
     if (info.status) info.status.close();
     if (info.events) info.events.close();
+    if (info.direct) info.direct.close();
     delete globalThis[infoName];
     if (globalName) delete globalThis[globalName];
     try { Module.FS.unlink(UTF8ToString(events_file)); } catch (e) {}
@@ -551,7 +583,31 @@ bool Canvas::poll_event(nl::json& event)
     }
 }
 
-void Canvas::send(const nl::json& message) const
+void Canvas::send(const nl::json& message) const { post_control(message, nullptr, 0); }
+
+void Canvas::send_binary(const nl::json& metadata, const void* data, std::size_t size) const
+{
+    if (!try_send_binary(metadata, data, size))
+    {
+        throw std::runtime_error("canvas-host: binary channel is full");
+    }
+}
+
+bool Canvas::try_send_binary(const nl::json& metadata, const void* data, std::size_t size) const
+{
+    if (!data && size)
+    {
+        throw std::invalid_argument("canvas-host: null binary buffer");
+    }
+    if (metadata.contains("data"))
+    {
+        throw std::invalid_argument("canvas-host: binary metadata must omit data");
+    }
+    // A null pointer signals JSON-only to the JS bridge, even for empty payloads.
+    return post_control(metadata, data ? data : "", size);
+}
+
+bool Canvas::post_control(const nl::json& message, const void* data, std::size_t size) const
 {
     require_live();
     if (!message.is_object())
@@ -564,9 +620,12 @@ void Canvas::send(const nl::json& message) const
         copy["target"] = m_id;
     }
     const std::string channel = detail::channel_name("canvas-host-control", m_owner);
-    canvas_host_post_control(detail::control_global(m_owner).c_str(),
-                             channel.c_str(),
-                             detail::json_for_script(copy).c_str());
+    return canvas_host_post_control(detail::control_global(m_owner).c_str(),
+                                    channel.c_str(),
+                                    detail::json_for_script(copy).c_str(),
+                                    data,
+                                    size,
+                                    detail::info_global(m_id).c_str()) == 0;
 }
 
 void Canvas::start_frame_loop(std::function<bool()> frame)

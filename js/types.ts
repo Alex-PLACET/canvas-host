@@ -102,6 +102,19 @@ namespace CanvasHostRuntime {
     }
 
     export interface MainApp {
+        /** Transfer this endpoint to the kernel for controls of the given type. */
+        readonly directControl?: {
+            readonly type: string;
+            readonly port: MessagePort;
+            /** Receiver transfers each binary payload's ArrayBuffer back after consumption. */
+            readonly recycle?: boolean;
+            readonly limits?: {
+                readonly inflightBuffers?: number;
+                readonly inflightBytes?: number;
+                readonly poolBuffers?: number;
+                readonly poolBytes?: number;
+            };
+        };
         readonly stop?: () => void | Promise<void>;
         readonly handleCanvasMessage?: (message: ControlMessage) => void | Promise<void>;
         readonly ccall?: (
@@ -146,7 +159,7 @@ namespace CanvasHostRuntime {
     export type Root = typeof globalThis & {
         CanvasHost?: CanvasHostApi;
         storeAsGlobal?: (
-            value: OffscreenCanvas,
+            value: OffscreenCanvas | MessagePort,
             name: string
         ) => void | Promise<void>;
         devicePixelRatio?: number;

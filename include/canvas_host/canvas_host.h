@@ -351,6 +351,26 @@ int canvas_host_poll_event(canvas_host_canvas* canvas, char* buffer, size_t size
 int canvas_host_send_json(canvas_host_canvas* canvas, const char* json);
 
 /**
+ * @brief Send JSON object metadata and a byte buffer as one control message.
+ * The receiver gets `message.data` as a Uint8Array. Metadata must omit `data`.
+ * The caller retains the buffer and may reuse it on return. NULL is valid only
+ * for zero bytes. Returns 1 on success, 0 on failure.
+ */
+int canvas_host_send_binary(canvas_host_canvas* canvas,
+                            const char* metadata,
+                            const void* data,
+                            size_t size);
+
+/**
+ * @brief Like canvas_host_send_binary, returning -1 without sending if the recycling
+ * window is full. Yield before retrying. Returns 1 on success, 0 on error.
+ */
+int canvas_host_try_send_binary(canvas_host_canvas* canvas,
+                                const char* metadata,
+                                const void* data,
+                                size_t size);
+
+/**
  * @brief Stop the application and close its browser channels.
  *
  * The handle remains valid for accessors after this call, but the canvas no

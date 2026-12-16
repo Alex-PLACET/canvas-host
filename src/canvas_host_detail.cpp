@@ -68,19 +68,52 @@ EM_JS(void, canvas_host_install_status_listener, (const char* info_name, const c
     if (previous) {
         if (previous.status) previous.status.close();
         if (previous.events) previous.events.close();
+        if (previous.direct) previous.direct.close();
     }
 
     const canvasId = UTF8ToString(id);
     const info = {
         owner: UTF8ToString(owner), ready: false, error: '', width: 0, height: 0, dpr: 0,
-        status: null, events: null
+        id: canvasId, status: null, events: null
     };
     const channel = new BroadcastChannel(UTF8ToString(channel_name));
     channel.onmessage = event => {
         const data = event.data || {};
         if (data.target && data.target !== canvasId) return;
         if (data.type === 'ready' || data.type === 'metrics') {
-            if (data.type === 'ready') info.ready = true;
+            if (data.type === 'ready') {
+                const key = '__canvas_host_direct_' + info.owner;
+                if (data.directType && globalThis[key]) {
+                    info.direct = globalThis[key];
+                    info.directType = data.directType;
+                    if (data.recycle) {
+                        const limits = data.limits || {};
+                        const flow = info.flow = {
+                            limit: limits.inflightBuffers ?? 32,
+                            budget: limits.inflightBytes ?? 8 * 1024 * 1024,
+                            poolLimit: limits.poolBuffers ?? 32,
+                            poolBudget: limits.poolBytes ?? 8 * 1024 * 1024,
+                            pending: [], bytes: 0, pool: [], pooled: 0
+                        };
+                        info.direct.onmessage = ({ data: buffer }) => {
+                            if (!(buffer instanceof ArrayBuffer)) return;
+                            const size = buffer.byteLength;
+                            const index = flow.pending.indexOf(size);
+                            if (index < 0) return;
+                            flow.pending.splice(index, 1);
+                            flow.bytes -= size;
+                            if (!flow.poolLimit || !flow.poolBudget || size > flow.poolBudget) return;
+                            while (flow.pool.length >= flow.poolLimit || flow.pooled + size > flow.poolBudget) {
+                                flow.pooled -= flow.pool.shift().byteLength;
+                            }
+                            flow.pool.push(buffer);
+                            flow.pooled += size;
+                        };
+                    }
+                    delete globalThis[key];
+                }
+                info.ready = true;
+            }
             if (data.width) info.width = data.width;
             if (data.height) info.height = data.height;
             if (data.dpr) info.dpr = data.dpr;
@@ -100,6 +133,7 @@ EM_JS(void, canvas_host_remove_status_listener, (const char* info_name, const ch
     if (!info) return;
     if (info.status) info.status.close();
     if (info.events) info.events.close();
+    if (info.direct) info.direct.close();
     delete globalThis[name];
 });
 // clang-format on

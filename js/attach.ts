@@ -173,6 +173,33 @@ namespace CanvasHostRuntime {
             ensureOpen(instance);
         }
 
+        // xeus transfers the port to the kernel. Publish readiness only after the
+        // transfer, so a sender never switches routes midway through a replay.
+        let directType: string | undefined;
+        const direct = app.directControl;
+        if (direct) {
+            if (direct.limits) {
+                for (const [name, value] of Object.entries(direct.limits)) {
+                    const minimum = name === "poolBuffers" || name === "poolBytes" ? 0 : 1;
+                    if (!Number.isSafeInteger(value) || value < minimum) {
+                        throw new Error(`canvas-host: invalid direct control limit ${name}`);
+                    }
+                }
+            }
+            if (instance.owner && !instance.controlHandler && typeof root.storeAsGlobal === "function") {
+                try {
+                    await root.storeAsGlobal(direct.port, `__canvas_host_direct_${instance.owner}`);
+                    directType = direct.type;
+                } catch {
+                    // Older hosts can transfer canvases but not ports.
+                    direct.port.close();
+                }
+                ensureOpen(instance);
+            } else {
+                direct.port.close();
+            }
+        }
+
         // Drain by index to avoid shifting the remaining queue after each message.
         for (let index = 0; index < instance.pending.length; index += 1) {
             ensureOpen(instance);
@@ -187,7 +214,7 @@ namespace CanvasHostRuntime {
         ensureOpen(instance);
         instance.started = true;
         markReady(instance, pixelWidth, pixelHeight, dpr,
-                  config.statusText || "Application running");
+                  config.statusText || "Application running", directType);
         return { id, mode: "main" };
     }
 

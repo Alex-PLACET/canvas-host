@@ -334,6 +334,59 @@ test("worker resize updates the displayed size and pointer coordinates", async (
     await waitFor(() => CanvasHost.get(id) === undefined);
 });
 
+test("direct controls transfer an owner-specific port or fall back to broadcasts", async () => {
+    const saved = globalThis.storeAsGlobal;
+    for (const supported of [true, false]) {
+        const id = `port-${supported}`;
+        addCanvas(id);
+        const { port1, port2 } = new MessageChannel();
+        const status = new BroadcastChannel(`canvas-host-status-${id}`);
+        const control = new BroadcastChannel(`canvas-host-control-${id}`);
+        let kernelPort;
+        let received;
+        const ready = new Promise(resolve => {
+            status.onmessage = ({ data }) => {
+                if (data.type === "ready") resolve(data);
+            };
+        });
+        globalThis.storeAsGlobal = async (value, key) => {
+            if (!supported) throw new Error("unsupported transfer");
+            assert.equal(key, `__canvas_host_direct_${id}`);
+            kernelPort = structuredClone(value, { transfer: [value] });
+        };
+        globalThis.__port_factory = () => ({
+            directControl: { type: "plot", port: port1, recycle: true, limits: { poolBuffers: 0 } },
+            handleCanvasMessage(message) { received = message; }
+        });
+        try {
+            await CanvasHost.attach({ mode: "main", id, owner: id, width: 10, height: 10,
+                                      factory: "__port_factory" });
+            const statusMessage = await ready;
+            assert.equal(statusMessage.directType, supported ? "plot" : undefined);
+            assert.equal(statusMessage.recycle, supported);
+            assert.deepEqual(statusMessage.limits, supported ? { poolBuffers: 0 } : undefined);
+            port2.onmessage = ({ data }) => { received = data; };
+            const data = new Uint8Array([0, 255, 0]);
+            if (supported) {
+                kernelPort.postMessage({ type: "plot", data }, [data.buffer]);
+                assert.equal(data.byteLength, 0);
+            } else {
+                control.postMessage({ type: "plot", data });
+            }
+            await waitFor(() => received !== undefined);
+            assert.deepEqual([...received.data], [0, 255, 0]);
+        } finally {
+            CanvasHost.stop(id);
+            kernelPort?.close();
+            port2.close();
+            status.close();
+            control.close();
+            globalThis.storeAsGlobal = saved;
+            delete globalThis.__port_factory;
+        }
+    }
+});
+
 test("main attach resolves nested start args and stops the app", async () => {
     const id = "main-args";
     addCanvas(id);

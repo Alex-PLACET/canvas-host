@@ -131,6 +131,20 @@ TEST_CASE("C API manages worker and main-thread canvases", "[canvas_host]")
     REQUIRE(canvas_host_send_json(canvas, "{\"type\":\"plot\",\"expr\":\"x\"}"));
     REQUIRE(contains(test_last_em_js(), "\"target\":\"c-worker\""));
     REQUIRE(contains(test_last_em_js(), "\"type\":\"plot\""));
+    const unsigned char bytes[] = {0, 255, 0};
+    REQUIRE(canvas_host_send_binary(canvas, "{\"type\":\"pixels\"}", bytes, sizeof(bytes)));
+    REQUIRE(contains(test_last_em_js(), "\"target\":\"c-worker\""));
+    REQUIRE(contains(test_last_em_js(), "\"type\":\"pixels\""));
+    REQUIRE(canvas_host_send_binary(canvas, "{}", nullptr, 0));
+    test_script_int_result = 1; // The browser reports that its binary window is full.
+    REQUIRE(canvas_host_try_send_binary(canvas, "{}", bytes, sizeof(bytes)) == -1);
+    REQUIRE_FALSE(canvas_host_send_binary(canvas, "{}", bytes, sizeof(bytes)));
+    test_script_int_result = 0;
+    REQUIRE(canvas_host_try_send_binary(canvas, "{}", bytes, sizeof(bytes)) == 1);
+    REQUIRE(canvas_host_try_send_binary(canvas, "{}", nullptr, 1) == 0);
+    REQUIRE_FALSE(canvas_host_send_binary(canvas, "{}", nullptr, 1));
+    REQUIRE_FALSE(canvas_host_send_binary(canvas, "{\"data\":0}", bytes, sizeof(bytes)));
+    REQUIRE_FALSE(canvas_host_send_binary(canvas, "[]", bytes, sizeof(bytes)));
     REQUIRE_FALSE(canvas_host_send_json(canvas, "[]"));
     REQUIRE(contains(canvas_host_error(canvas), "object"));
 

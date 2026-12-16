@@ -319,6 +319,14 @@ public:
      */
     void send(const nl::json& message) const;
 
+    /** Like send(), with a binary payload delivered as message.data (Uint8Array).
+     * Metadata must omit "data". The caller may reuse the buffer on return.
+     */
+    void send_binary(const nl::json& metadata, const void* data, std::size_t size) const;
+
+    /** Returns false without sending when the recycling window is full. Retry after yielding. */
+    bool try_send_binary(const nl::json& metadata, const void* data, std::size_t size) const;
+
     /**
      * @brief Run a callback once per display frame.
      *
@@ -349,6 +357,8 @@ public:
     void stop();
 
 private:
+    bool post_control(const nl::json& message, const void* data, std::size_t size) const;
+
     /** @brief Canvas hosting mode. */
     enum class Mode
     {
