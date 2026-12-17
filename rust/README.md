@@ -36,3 +36,9 @@ canvas.destroy_webgl2_context(gl);
 The kernel needs `-sOFFSCREENCANVAS_SUPPORT=1 -sMAX_WEBGL_VERSION=2` for WebGL2, and
 `-sGL_ENABLE_GET_PROC_ADDRESS=1` for loaders such as `glow`. The root README lists the event
 format and limits.
+
+## Development
+
+`cargo test` runs the tests on the host: they link a mock of the C ABI into the test binary, so
+`Canvas` is exercised without a kernel. CI also checks formatting, clippy, the minimum Rust version
+(1.82) and `cargo check --target wasm32-unknown-emscripten`.

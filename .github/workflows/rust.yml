@@ -1,0 +1,35 @@
+# Rust bindings crate: formatting, lints, tests against a mock of the C ABI, and the
+# Emscripten target.
+
+name: Rust
+
+on:
+  push:
+    paths: [rust/**, .github/workflows/rust.yml]
+  pull_request:
+    paths: [rust/**, .github/workflows/rust.yml]
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: >
+          rustup toolchain install stable 1.82 --profile minimal
+          --component rustfmt --component clippy
+          --target wasm32-unknown-emscripten
+      - name: Formatting
+        run: cargo +stable fmt --check
+      - name: Clippy
+        run: cargo +stable clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo +stable test
+      - name: Test on the minimum supported Rust version
+        run: cargo +1.82 test
+      - name: Check for Emscripten
+        run: cargo +stable check --target wasm32-unknown-emscripten
