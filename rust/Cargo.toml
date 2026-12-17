@@ -1,0 +1,13 @@
+[package]
+name = "canvas-host"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Rust bindings for canvas-host: canvases for Emscripten kernels in JupyterLite notebooks"
+license = "BSD-3-Clause"
+repository = "https://github.com/Alex-PLACET/canvas-host"
+readme = "README.md"
+keywords = ["emscripten", "jupyterlite", "canvas", "webgl", "offscreencanvas"]
+categories = ["external-ffi-bindings", "wasm"]
+
+[dependencies]

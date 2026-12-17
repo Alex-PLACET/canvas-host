@@ -432,6 +432,8 @@ required environments, build commands, and local serving instructions.
 - `include/canvas_host/` — public C17 and C++17 headers.
 - `src/` — implementation and the C ABI adapter.
 - `js/` — TypeScript browser runtime and its Node tests.
+- `rust/` — the `canvas-host` Rust crate: bindings for the C ABI and a safe `Canvas` wrapper for
+  the worker path. See [`rust/README.md`](rust/README.md).
 - `cmake/` — runtime build helpers, package configuration, and the generated version-header template.
 - `tests/` — Catch2 host tests and the installed-package consumer check.
 - `examples/jupyterlite/webgl/` — reference notebook and its build tooling.
