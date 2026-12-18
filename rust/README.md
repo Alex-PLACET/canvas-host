@@ -1,6 +1,6 @@
 # canvas-host
 
-Rust bindings for [canvas-host](../README.md), which gives Emscripten kernels in JupyterLite
+Rust bindings for [canvas-host](https://github.com/Alex-PLACET/canvas-host), which gives Emscripten kernels in JupyterLite
 notebooks a canvas in the cell output.
 
 canvas-host runs in the kernel, so this crate links nothing: the `extern "C"` functions resolve
